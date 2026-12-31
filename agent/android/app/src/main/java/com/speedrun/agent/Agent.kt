@@ -150,7 +150,8 @@ internal object AgentLog {
  *        (Fork) whether node `index` of the last SCREEN holds still: its place on the screen, asked
  *        of the app itself (not of the node cache), the same twice, gap_ms apart. status: 0 =
  *        still, and where that read had it; 1 = it moved, and has come to rest; 2 = not known (no
- *        such node, or gone); 3 = still moving at the timeout. After 1 to 3 the next read starts
+ *        such node, or gone); 3 = still moving at the timeout; 4 = the keyboard came or went less
+ *        than KEYBOARD_REST_MS ago, and that was waited for. After 1 to 4 the next read starts
  *        from an empty node cache: what moved without an event is in it where it was.
  *  12 MARK                                   -> (empty)
  *        an action without input: the next SETTLE measures from here (waiting for a screen
@@ -232,6 +233,8 @@ private object Op {
 // SWIPE without fling: pointer still for this long before lifting. Past the VelocityTracker's
 // 40 ms "pointer stopped" threshold, so the gesture never flings.
 private const val SWIPE_HOLD_MS = 60
+// Fork: a tap waits until the keyboard has been there, or gone, for this long (writeSteady).
+private const val KEYBOARD_REST_MS = 500L
 private const val SWIPE_STEP_MS = 8 // one MOVE per ~120 Hz touch sample
 // A drag's lift waits this long after its moves (real time): over a frame, so the app handles
 // the moves and the lift in different frames, as a finger's.
@@ -497,14 +500,35 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
     private val screenNodes = ArrayList<AccessibilityNodeInfo>(512)
     private var screenReadAt = 0L
 
-    /** Fork: see STEADY in the protocol. */
+    // Fork: the keyboard's window (-1: none), as the last look at the windows found it, and when
+    // that last changed (elapsedRealtimeNanos). A settle looks every few ms (activeWindowId).
+    @Volatile private var keyboardWindow = -1
+    @Volatile private var keyboardChangedAt = 0L
+
+    private fun noteKeyboard(windows: List<AccessibilityWindowInfo>) {
+        val id = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }?.id ?: -1
+        if (id == keyboardWindow) return
+        keyboardWindow = id
+        keyboardChangedAt = SystemClock.elapsedRealtimeNanos()
+    }
+
+    /**
+     * Fork: see STEADY in the protocol. The keyboard: while it slides, the system moves the window
+     * it pushes up before the app knows, so the app's own answer is no help. A time dialog's
+     * second field, tapped as the keyboard came for the first, was a touch outside the dialog,
+     * which closed it.
+     */
     private fun writeSteady(index: Int, gapMs: Int, timeoutMs: Int) {
         val start = SystemClock.elapsedRealtimeNanos()
         val gap = gapMs.coerceIn(1, 1000).toLong()
         val end = start + timeoutMs.coerceIn(0, 10_000) * 1_000_000L
         val n = screenNodes.getOrNull(index)
         var status = 2
-        if (n != null) {
+        val keyboard = KEYBOARD_REST_MS - (start - keyboardChangedAt) / 1_000_000L
+        if (n != null && keyboardChangedAt != 0L && keyboard > 0 && n.windowId != keyboardWindow) {
+            Thread.sleep(keyboard)
+            status = 4
+        } else if (n != null) {
             val was = Rect()
             val at = Rect()
             n.getBoundsInScreen(was)
@@ -715,6 +739,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
             anyStalled = anyStalled || stalled
         }
         val windows = try { ua.windows } catch (e: Exception) { emptyList() }
+        noteKeyboard(windows)
         for (w in windows) {
             if (!seen.add(w.id)) continue
             stalled = false
@@ -1666,6 +1691,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
     /** System-side query (does not touch the app's main thread). */
     private fun activeWindowId(): Int {
         val windows = try { ua.windows } catch (e: Exception) { return -1 }
+        noteKeyboard(windows)
         var id = -1
         for (w in windows) if (w.isActive) id = w.id
         return id

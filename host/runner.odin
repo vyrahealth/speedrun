@@ -91,7 +91,6 @@ Runner :: struct {
 	keyboard_redo:        bool, // Android: tap is finding its element again after keyboard_came
 	taps:                 [8]Tap_Spot, // Fork: the last taps (same_spot_wait)
 	taps_n:               int,
-	keyboard_since:       time.Tick, // Fork: Android: when a read first had the keyboard now up ({}: none)
 	drag_ended:           time.Tick, // Fork: Android: when the last drag did, until a tap (rest_after_drag)
 	c:                    ^Conn,
 	dev:                  ^Device, // platform, simulator (iOS app control goes through simctl)
@@ -1474,23 +1473,11 @@ same_spot_wait :: proc(r: ^Runner, x, y: i32) -> (waited: bool) {
 STEADY_GAP_MS :: 50
 STEADY_MAX_MS :: 1000
 STEADY_ROUNDS :: 3
-KEYBOARD_REST_MS :: 500 // from the first read with the keyboard up
 
 @(private = "file")
 at_rest :: proc(r: ^Runner, sel: ^Selector, el: int, optional: bool) -> (idx: int, err: Err) {
 	idx = el
 	if r.dev.platform != .Android do return
-	// The keyboard only just there is still sliding in, and what it pushes up moves when the
-	// system moves its window, before the app knows: a time dialog's second field tapped then
-	// was a touch outside the dialog, which closed it. In the keyboard itself nothing moves so.
-	if r.keyboard_since != {} && !in_keyboard(r, idx) {
-		if left := KEYBOARD_REST_MS * time.Millisecond - time.tick_since(r.keyboard_since); left > 0 {
-			note(r, "the keyboard just came: waiting %.0f ms", time.duration_milliseconds(left))
-			time.sleep(left)
-			if !read_screen(r) do return idx, AGENT_LOST
-			idx = find_element(r, sel, optional, -1) or_return
-		}
-	}
 	for _ in 0 ..< STEADY_ROUNDS {
 		status, waited_us, ok := op_steady(r.c, i32(idx), STEADY_GAP_MS, STEADY_MAX_MS)
 		if !ok do return idx, AGENT_LOST
@@ -3824,15 +3811,6 @@ read_screen_once :: proc(r: ^Runner) -> bool {
 	}
 	r.h.hash = hash
 	r.h.app_hash = app_hash(r)
-	if r.dev.platform == .Android {
-		up := false
-		for root, i in r.h.roots do if keyboard_window(r, root, r.h.roots[i + 1] if i + 1 < len(r.h.roots) else len(r.h.nodes)) do up = true
-		if !up {
-			r.keyboard_since = {}
-		} else if r.keyboard_since == {} {
-			r.keyboard_since = time.tick_now()
-		}
-	}
 	r.h.content = content
 	// A byte after the nodes. iOS: 1 when the screen differs from where the last settle ended.
 	// Android: 1 when a window's app did not answer the read (read_screen).

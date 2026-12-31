@@ -450,6 +450,7 @@ Steady :: enum u8 {
 	Moved,   // it moved, and has come to rest: read again
 	Unknown, // no such node, or gone
 	Moving,  // still moving at the timeout
+	Keyboard, // the keyboard had just come or gone: waited for, read again
 }
 
 op_steady :: proc(c: ^Conn, index, gap_ms, timeout_ms: i32) -> (status: Steady, waited_us: u32, ok: bool) {
@@ -462,7 +463,7 @@ op_steady :: proc(c: ^Conn, index, gap_ms, timeout_ms: i32) -> (status: Steady, 
 	body, _, ok = call(c, req[:])
 	if !ok do return
 	r := Reader{b = body, ok = true}
-	status = Steady(min(rd_u8(&r), u8(Steady.Moving)))
+	status = Steady(min(rd_u8(&r), u8(Steady.Keyboard)))
 	waited_us = rd_u32(&r)
 	return status, waited_us, r.ok
 }
