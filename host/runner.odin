@@ -150,6 +150,8 @@ Rx :: struct {
 	parts:   []regex.Regular_Expression, // one, or its top-level alternatives in groups when too big for one
 	literal: bool, // does not compile: matched as plain text
 	empty:   bool, // matches an empty text, as most hints and descriptions are
+	look:    ^Runner, // Fork: it has a look-around: matched by this run's JavaScript engine (js_matches)
+	looked:  map[string]bool, // and what that said of each text so far
 }
 
 // A failure message; nil means success.
@@ -3257,6 +3259,13 @@ rx_full :: proc(rx: ^Rx, value: string) -> bool {
 	if rx.literal do return strings.equal_fold(rx.pattern, value)
 	if value == rx.pattern do return true
 	if value == "" do return rx.empty
+	if rx.look != nil {
+		if known, seen := rx.looked[value]; seen do return known
+		matched, err := js_matches(rx.look, rx.pattern, value)
+		if err != nil do matched = false // it compiled, so it runs (compile)
+		rx.looked[strings.clone(value, rx.look.alloc)] = matched
+		return matched
+	}
 	return parts_match(rx.parts, value)
 }
 
@@ -3276,6 +3285,20 @@ JAVA_ONLY_REGEX :: []string{"(?=", "(?!", "(?<=", "(?<!", "(?<", "(?>", "(?i", "
 compile :: proc(r: ^Runner, pattern: string) -> (rx: ^Rx, err: Err) {
 	if cached, ok := &r.regexes[pattern]; ok do return cached, nil
 	engine := java_escapes(pattern)
+	// Fork: look-aheads and look-behinds mean the same in JavaScript, whose engine is here.
+	plain := engine
+	for l in ([]string{"(?=", "(?!", "(?<=", "(?<!"}) do plain, _ = strings.replace_all(plain, l, "(", context.temp_allocator)
+	if plain != engine {
+		for j in JAVA_ONLY_REGEX do if strings.contains(plain, j) {
+			return nil, fmt.aprintf("regex `%s` uses `%s`, which this runner's regex engine does not support", shortened(pattern), j, allocator = r.alloc)
+		}
+		key := strings.clone(pattern, r.alloc)
+		entry := Rx{pattern = strings.clone(engine, r.alloc), look = r}
+		entry.looked.allocator = r.alloc
+		entry.empty = js_matches(r, entry.pattern, "") or_return
+		r.regexes[key] = entry
+		return &r.regexes[key], nil
+	}
 	for j in JAVA_ONLY_REGEX do if strings.contains(engine, j) {
 		return nil, fmt.aprintf("regex `%s` uses `%s`, which this runner's regex engine does not support", shortened(pattern), j, allocator = r.alloc)
 	}
