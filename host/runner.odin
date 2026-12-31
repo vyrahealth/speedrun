@@ -1491,19 +1491,9 @@ at_rest :: proc(r: ^Runner, sel: ^Selector, el: int, optional: bool) -> (idx: in
 	return
 }
 
-// Fork: Android: a drag ends with a finger lift, where it ended with a CANCEL. A list pulled past
-// its end (one drag more than it had room for, or centering a row near its top) stretches from
-// Android 12 on, and after a CANCEL it stayed so to the app: the next touch, seconds later, was
-// taken to stop it, and the tap did nothing. Reproduced with `input motionevent` alone, a React
-// Native list, Android 15: after a CANCEL at the list's end 10 taps of 10 lost, 0.2 to 5 s on;
-// after a lift, those 0.2 s on lost, those from 0.35 s on taken. Away from the end, both ends
-// were fine. The pointer rests before the lift (the agent's SWIPE_HOLD_MS), so nothing flings.
-@(private = "file")
-lifts :: proc(r: ^Runner) -> bool {
-	return r.dev.platform == .Android
-}
-
-// Fork: Android: how long after a drag a tap waits, for a stretched list to come back (lifts).
+// Fork: Android: how long after a drag a tap waits. A list pulled past its end stretches (Android
+// 12 on) and comes back after the lift; a touch meanwhile is taken to stop it, and a tap did
+// nothing: 0.2 s after the lift 3 taps of 3 lost, from 0.35 s on none of 7 (Android 15).
 DRAG_REST_MS :: 500
 
 @(private = "file")
@@ -1945,7 +1935,7 @@ uncovered_point :: proc(r: ^Runner, sel: ^Selector, el: int, optional: bool) -> 
 		}
 		note(r, "%s covered by %s: drag %d,%d -> %d,%d", n.class, c.class, cx, cy, tx, ty)
 		frame := [4]i32{n.left, n.top, n.right, n.bottom}
-		if _, ok := op_swipe(r.c, cx, cy, tx, ty, SCROLL_DRAG_MS, cancel = vertical && !lifts(r)); !ok do return idx, x, y, AGENT_LOST
+		if _, ok := op_swipe(r.c, cx, cy, tx, ty, SCROLL_DRAG_MS, cancel = vertical); !ok do return idx, x, y, AGENT_LOST
 		r.drag_ended = time.tick_now()
 		// Android injects the drag at once, stamped as if it had just ended (see scroll_until).
 		if r.dev.platform == .Android do time.sleep(time.Duration(SCROLL_DRAG_MS + 60 + 20) * time.Millisecond)
@@ -2103,6 +2093,9 @@ cover_at :: proc(r: ^Runner, el: int, x, y: i32) -> int {
 				c := r.h.nodes[j]
 				if !c.kept || x < c.left || x >= c.right || y < c.top || y >= c.bottom do continue
 				if c.left > n.left || c.right < n.right do continue
+				// Fork: drawn under the element's cell: a card's background, which React Native
+				// lists beside the rows on it, not a header over them. A tap needs no drag.
+				if c.drawing < r.h.nodes[cell].drawing do continue
 				note(r, "%s covered by %s %d,%d-%d,%d, a cell before it", n.class, c.class, c.left, c.top, c.right, c.bottom)
 				return j
 			}
@@ -2506,7 +2499,7 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 				swiped, swiped_from, _ = time.tick_now(), watched(r, cx, cy, !sideways)
 				last_sig = swiped_from
 				note(r, "drag %d,%d -> %d,%d", cx, cy, tx, ty)
-				if _, ok := op_swipe(r.c, cx, cy, tx, ty, SCROLL_DRAG_MS, cancel = !sideways && !lifts(r)); !ok do return AGENT_LOST
+				if _, ok := op_swipe(r.c, cx, cy, tx, ty, SCROLL_DRAG_MS, cancel = !sideways); !ok do return AGENT_LOST
 				r.drag_ended = time.tick_now()
 				continue
 			}
@@ -2562,9 +2555,10 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 		swiped, swiped_from, _ = time.tick_now(), watched(r, cx, cy, !sideways)
 		last_sig = swiped_from
 		note(r, "drag %d,%d -> %d,%d", cx, cy, tx, ty)
-		// Android: the drag ends with a finger lift, as a person's (Fork: lifts); a sideways one
-		// always did, for a paging list to snap.
-		if _, ok := op_swipe(r.c, cx, cy, tx, ty, SCROLL_DRAG_MS, cancel = !sideways && !lifts(r)); !ok do return AGENT_LOST
+		// Android: an up or down drag ends with a CANCEL (a starved emulator flung a long list
+		// past its row on the lift; Fork: only where no list scrolls, the agent's scrollsAt); a
+		// sideways one lifts, for a paging list to snap.
+		if _, ok := op_swipe(r.c, cx, cy, tx, ty, SCROLL_DRAG_MS, cancel = !sideways); !ok do return AGENT_LOST
 		r.drag_ended = time.tick_now()
 		moving = true
 		if time.tick_now()._nsec >= end do break

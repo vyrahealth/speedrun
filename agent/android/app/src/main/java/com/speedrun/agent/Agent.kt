@@ -121,7 +121,8 @@ internal object AgentLog {
  *        events and its DOWN to UP (all 0 without the flag).
  *        Otherwise the pointer stays still for SWIPE_HOLD_MS before lifting: no fling, the
  *        content moves by about the drag distance (less the first 16 dp, spent on touch
- *        slop). flags & 2 (cancel): a CANCEL instead of the lift, which no scroll view flings
+ *        slop). flags & 2 (cancel): a CANCEL instead of the lift where no list scrolls up or
+ *        down under the start (Fork: scrollsAt; before, everywhere), which no scroll view flings
  *        on, but a paging list does not snap on either. The events carry those timestamps but
  *        are injected right away, ending now; only the first MOVE waits for the app (~1 frame).
  *  13 PRESS  i32 x, i32 y, i32 hold_ms       -> u32 prep_us, u32 inject_us, u8 inject_path,
@@ -1114,6 +1115,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
 
     private fun drag(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Int, fling: Boolean, cancel: Boolean) {
         val duration = durationMs.coerceIn(0, 10_000)
+        val scrolls = cancel && scrollsAt(x1.toInt(), y1.toInt()) // before the drag moves it
         val hold = if (fling) 0 else SWIPE_HOLD_MS
         val dx = x2 - x1
         val dy = y2 - y1
@@ -1197,11 +1199,35 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
         }
         Thread.sleep(SWIPE_LIFT_GAP_MS)
         val up = maxOf(SystemClock.uptimeMillis(), down + duration + hold)
+        // Fork: a list pulled past its end stretches (Android 12 on), and after a CANCEL it stayed
+        // so to the app: the next touch, seconds later, was taken to stop it, and the tap did
+        // nothing. With `input motionevent` alone, a React Native list, Android 15: after a CANCEL
+        // at the list's end 10 taps of 10 lost, 0.2 to 5 s on; after a lift none from 0.35 s on.
+        // So a drag a list takes lifts, the pointer still before it. Where none scrolls, nothing
+        // takes the touch from what is under the finger, and a short drag's lift pressed it (a
+        // row, on a page too short to scroll): CANCEL there, as before.
         // CANCEL: scroll views fling only on a lift (ScrollView, RecyclerView, Compose and
         // Flutter end a cancelled drag where it is). The still pointer alone did not do it on
         // a starved emulator (CI): a React Native list sometimes flung 100+ rows in one drag.
-        val end = if (cancel) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP
+        val end = if (cancel && !scrolls) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP
         injectMotion(touch(down, up, end, x2, y2))
+    }
+
+    /**
+     * Fork: a list or page at x, y in the last SCREEN has somewhere to scroll, up or down: it
+     * offers the action. The scrollable flag does not say: React Native sets it on every
+     * ScrollView that is enabled, one whose content fits too.
+     */
+    private fun scrollsAt(x: Int, y: Int): Boolean {
+        val r = Rect()
+        return screenNodes.any { n ->
+            n.getBoundsInScreen(r)
+            r.contains(x, y) && n.actionList.any {
+                it.id == android.R.id.accessibilityActionScrollUp || it.id == android.R.id.accessibilityActionScrollDown ||
+                    ((it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD || it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) &&
+                        (n.className?.endsWith("RecyclerView") == true || n.className?.endsWith("ListView") == true))
+            }
+        }
     }
 
     private fun press(x: Float, y: Float, holdMs: Int) {
