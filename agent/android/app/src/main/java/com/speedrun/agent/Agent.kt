@@ -1243,9 +1243,9 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
 
     /**
      * Fork: the list or page that scrolls up and down at x, y in the active window of the last
-     * SCREEN, the innermost: one that offers the action, as it did in that read, or a ScrollView
-     * (its content may fit). Not by the scrollable flag: React Native sets it on every ScrollView
-     * that is enabled. A RecyclerView that scrolls sideways (a pager's) has one row.
+     * SCREEN, the innermost: one that offered to scroll in that read. Not by the scrollable flag:
+     * React Native sets it on every ScrollView that is enabled, one whose content fits too. A
+     * RecyclerView that scrolls sideways (a pager's) has one row.
      */
     private fun listAt(x: Int, y: Int): AccessibilityNodeInfo? {
         val window = screenNodes.firstOrNull()?.windowId ?: return null
