@@ -1450,10 +1450,10 @@ SAME_SPOT_GAP_MS :: 700
 @(private = "file")
 same_spot_wait :: proc(r: ^Runner, x, y: i32) -> (waited: bool) {
 	if r.dev.platform != .Android do return false
-	near := max(r.w / 20, 16)
+	near := max(int(r.w) / 20, 16)
 	left: time.Duration
 	for s in r.taps {
-		if s.at == {} || abs(s.x - x) > near || abs(s.y - y) > near do continue
+		if s.at == {} || abs(int(s.x - x)) > near || abs(int(s.y - y)) > near do continue
 		left = max(left, SAME_SPOT_GAP_MS * time.Millisecond - time.tick_since(s.at))
 	}
 	if left <= 0 do return false
