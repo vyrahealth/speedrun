@@ -156,7 +156,7 @@ Action_Result :: struct {
 	moves:      int,
 	gap_ms:     u32,
 	gesture_ms: u32,
-	drag_end:   u8, // Fork: Android, a SWIPE without fling: 1 a lift, 2 a CANCEL, 3 a lift and a fling stopped
+	drag_end:   u8, // Fork: Android, a SWIPE without fling: 1 a lift, 2 a CANCEL, 3 a CANCEL, no list there
 }
 
 Conn :: struct {

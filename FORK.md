@@ -27,5 +27,6 @@ Changed files carry a `Fork:` comment where they differ.
 - `host/runner.odin`: on Android two taps on the same spot come 0.7 s apart at least. Buttons that
   drop a quick second press lost the second one.
 - `Agent.kt`, `host/runner.odin`: on Android a scroll's drags end with a finger lift, no longer with
-  a CANCEL, where a list scrolls, and a tap waits until half a second after the last drag. A list pulled past its end took the next tap for a touch that stops it, and it was lost.
+  a CANCEL, when they left the list at an end, and a tap waits until half a second after the last
+  drag. A list pulled past its end took the next tap for a touch that stops it, and it was lost.
 - `host/runner.odin`: on Android a card drawn under an element no longer counts as covering it.

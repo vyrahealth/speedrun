@@ -1527,8 +1527,8 @@ drag_over :: proc(r: ^Runner, x1, y1, x2, y2: i32, cancel: bool) -> Err {
 	if !ok do return AGENT_LOST
 	r.drag_ended = time.tick_now()
 	switch res.drag_end {
-	case 2: note(r, "no list scrolls there: the drag cancelled, not lifted")
-	case 3: note(r, "the list flung on the lift: stopped")
+	case 1: if cancel do note(r, "the drag left the list at its end: lifted")
+	case 3: note(r, "no list scrolls there: the drag cancelled")
 	}
 	return nil
 }
@@ -2603,7 +2603,7 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 		last_sig = swiped_from
 		note(r, "drag %d,%d -> %d,%d", cx, cy, tx, ty)
 		// Android: an up or down drag ends with a CANCEL (a starved emulator flung a long list
-		// past its row on the lift; Fork: but where a list scrolls, the agent's drag); a
+		// past its row on the lift; Fork: but for a list the drag left at an end, the agent's drag); a
 		// sideways one lifts, for a paging list to snap.
 		drag_over(r, cx, cy, tx, ty, !sideways) or_return
 		moving = true

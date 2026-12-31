@@ -115,15 +115,15 @@ internal object AgentLog {
  *                                               u16 dropped, u32 dropped_us, u8 taken,
  *                                               u32 transition_us, u8 came, u8 keyboard,
  *                                               u16 moves, u32 gap_ms, u32 gesture_ms,
- *                                               u8 end (Fork: 1 lift, 2 CANCEL, 3 lift, fling stopped)
+ *                                               u8 end (Fork: 1 lift, 2 CANCEL, 3 CANCEL, no list there)
  *        a drag from (x1,y1) to (x2,y2) lasting duration_ms. flags & 1 (fling): lift at
  *        the end, like `adb shell input swipe`, so the content keeps its speed and flings;
  *        played out in real time, it reports its MOVEs, the longest time between two of its
  *        events and its DOWN to UP (all 0 without the flag).
  *        Otherwise the pointer stays still for SWIPE_HOLD_MS before lifting: no fling, the
  *        content moves by about the drag distance (less the first 16 dp, spent on touch
- *        slop). flags & 2 (cancel): a CANCEL instead of the lift (Fork: but where a list
- *        scrolls up and down, see drag), which no scroll view flings
+ *        slop). flags & 2 (cancel): a CANCEL instead of the lift (Fork: but for a list the drag
+ *        left at an end, see drag), which no scroll view flings
  *        on, but a paging list does not snap on either. The events carry those timestamps but
  *        are injected right away, ending now; only the first MOVE waits for the app (~1 frame).
  *  13 PRESS  i32 x, i32 y, i32 hold_ms       -> u32 prep_us, u32 inject_us, u8 inject_path,
@@ -242,10 +242,6 @@ private object Op {
 private const val SWIPE_HOLD_MS = 60
 // Fork: a swipe whose last MOVE is older than this, at its end, sends one there before the lift.
 private const val SWIPE_LATE_MS = 32L
-// Fork: a drag the app took longer than this to handle may fling on its lift: looked at for
-// FLING_LOOK_MS after it (drag).
-private const val SLOW_DRAG_MS = 200L
-private const val FLING_LOOK_MS = 160L
 // Fork: a tap waits until the keyboard has been there, or gone, for this long (writeSteady).
 private const val KEYBOARD_REST_MS = 500L
 private const val SWIPE_STEP_MS = 8 // one MOVE per ~120 Hz touch sample
@@ -334,7 +330,6 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
     // elapsedRealtimeNanos of the last click a view reported (TYPE_VIEW_CLICKED): a touch it
     // took. The settle tells whether one came after the action.
     @Volatile private var lastClick = 0L
-    @Volatile private var lastScrolled = 0L // Fork: a view reported a scroll (drag)
     // elapsedRealtimeNanos of the most recent injected action, and of the end of its input: the
     // settle's timeout counts from there (typing 740 characters took 140 s, the settle none).
     @Volatile private var lastAction = 0L
@@ -395,7 +390,6 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
                     val t = SystemClock.elapsedRealtimeNanos()
                     lastChange.set(t)
                     lastChangeByWindow[e.windowId] = t
-                    if (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) lastScrolled = t
                 }
                 AccessibilityEvent.TYPE_VIEW_CLICKED, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED ->
                     lastClick = SystemClock.elapsedRealtimeNanos()
@@ -1137,7 +1131,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
 
     // A flinging SWIPE as played out (its response): MOVEs sent, the longest time between two of
     // its events (DOWN to UP), and its DOWN to UP. 0 for a drag, whose times are made up.
-    // Fork: how a SWIPE without fling ended: 1 a lift, 2 a CANCEL, 3 a lift and a fling stopped.
+    // Fork: how a SWIPE without fling ended: 1 a lift, 2 a CANCEL, 3 a CANCEL, no list there.
     private var dragEnd = 0
     private var swipeMoves = 0
     private var swipeGapMs = 0L
@@ -1146,7 +1140,6 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
     private fun drag(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Int, fling: Boolean, cancel: Boolean) {
         val duration = durationMs.coerceIn(0, 10_000)
         val list = if (cancel) listAt(x1.toInt(), y1.toInt()) else null
-        val began = SystemClock.uptimeMillis()
         val hold = if (fling) 0 else SWIPE_HOLD_MS
         val dx = x2 - x1
         val dy = y2 - y1
@@ -1233,7 +1226,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
             // drag stops would do it too, but ScrollView (React Native's lists) reads the
             // velocity before adding the UP to its tracker; RecyclerView adds it first.
             injectMotion(touch(down, down + duration + 10, MotionEvent.ACTION_MOVE, x2, y2))
-            // Fork: with a list, once the app has taken it all in (slow, below).
+            // Fork: with a list, once the app has taken it all in, to see where that left the list.
             injectMotion(touch(down, down + duration + SWIPE_HOLD_MS - 5, MotionEvent.ACTION_MOVE, x2, y2), sync = list != null)
         }
         Thread.sleep(SWIPE_LIFT_GAP_MS)
@@ -1242,42 +1235,32 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
         // so to the app: the next touch, seconds later, was taken to stop it, and the tap did
         // nothing. With `input motionevent` alone, a React Native list, Android 15: after a CANCEL
         // at the list's end 10 taps of 10 lost, 0.2 to 5 s on; after a lift none from 0.35 s on.
-        // So a drag over a list that scrolls lifts. (Lifting only for a list found at its end as
-        // the drag stopped missed some, on a page busy drawing.) Where nothing scrolls, a short
-        // drag's lift would press what is under the finger: CANCEL there.
-        val lift = !cancel || list != null
-        val slow = SystemClock.uptimeMillis() - began > SLOW_DRAG_MS
+        // So a drag that left its list at an end lifts: it can fling no further that way. Anywhere
+        // else it ends with the CANCEL, which lost no tap there (4 of 4): lifted there too, a drag
+        // of 900 px threw a busy page 2900 px to its end. And where nothing scrolls, a short
+        // drag's lift pressed what was under the finger.
+        val ends = if (list != null && list.refresh()) scrollEnds(list) else 0
+        val lift = !cancel || ends == 1 || ends == 2
         // CANCEL: scroll views fling only on a lift (ScrollView, RecyclerView, Compose and
         // Flutter end a cancelled drag where it is). The still pointer alone did not do it on
         // a starved emulator (CI): a React Native list sometimes flung 100+ rows in one drag.
         val end = if (lift) MotionEvent.ACTION_UP else MotionEvent.ACTION_CANCEL
-        val lifted = SystemClock.elapsedRealtimeNanos()
         injectMotion(touch(down, up, end, x2, y2))
-        dragEnd = if (lift) 1 else 2
-        // An app that was slow to take the drag in can fling on the lift all the same (above):
-        // still scrolling a while after, it is stopped as a finger stops it.
-        if (cancel && lift && slow) {
-            Thread.sleep(FLING_LOOK_MS)
-            if (lastScrolled - lifted > FLING_LOOK_MS / 2 * 1_000_000L) {
-                val t = SystemClock.uptimeMillis()
-                injectMotion(touch(t, t, MotionEvent.ACTION_DOWN, x2, y2), sync = true)
-                injectMotion(touch(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, x2, y2))
-                dragEnd = 3
-            }
-        }
+        dragEnd = if (lift) 1 else if (list != null) 2 else 3
     }
 
     /**
      * Fork: the list or page that scrolls up and down at x, y in the active window of the last
-     * SCREEN, the innermost: one that offered to scroll in that read. Not by the scrollable flag:
-     * React Native sets it on every ScrollView that is enabled, one whose content fits too. A
-     * RecyclerView that scrolls sideways (a pager's) has one row.
+     * SCREEN, the innermost: one that is scrollable and offered to scroll in that read. Both: React
+     * Native calls every ScrollView that is enabled scrollable, one whose content fits too, and
+     * gives the scroll actions to any view with an increment and a decrement (a chart, a slider).
+     * A RecyclerView that scrolls sideways (a pager's) has one row.
      */
     private fun listAt(x: Int, y: Int): AccessibilityNodeInfo? {
         val window = screenNodes.firstOrNull()?.windowId ?: return null
         val r = Rect()
         return screenNodes.lastOrNull { n ->
-            if (n.windowId != window) return@lastOrNull false
+            if (n.windowId != window || !n.isScrollable) return@lastOrNull false
             n.getBoundsInScreen(r)
             if (!r.contains(x, y)) return@lastOrNull false
             val c = n.className?.toString() ?: ""
