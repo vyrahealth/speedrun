@@ -42,6 +42,7 @@ Op :: enum u8 {
 	Focus       = 25, // Android agent: the editable field with the input focus
 	Type_Paced  = 26, // Android agent: Type, each key once the one before changed the field
 	Tap_Off_Keyboard = 27, // Android agent: Tap, not made when the keyboard has come over the point
+	Steady      = 28, // Fork: Android agent: whether a node of the last screen read holds still
 }
 
 KEYCODE_BACK :: 4
@@ -441,6 +442,29 @@ read_touch :: proc(body: []byte) -> (res: Action_Result, ok: bool) {
 		res.gesture_ms = rd_u32(&r)
 	}
 	return res, r.ok
+}
+
+// Fork: what the Android agent's STEADY says of a node of the last screen read.
+Steady :: enum u8 {
+	Still,   // where that read had it, not moving
+	Moved,   // it moved, and has come to rest: read again
+	Unknown, // no such node, or gone
+	Moving,  // still moving at the timeout
+}
+
+op_steady :: proc(c: ^Conn, index, gap_ms, timeout_ms: i32) -> (status: Steady, waited_us: u32, ok: bool) {
+	req: [13]byte
+	req[0] = u8(Op.Steady)
+	put_i32(req[1:5], index)
+	put_i32(req[5:9], gap_ms)
+	put_i32(req[9:13], timeout_ms)
+	body: []byte
+	body, _, ok = call(c, req[:])
+	if !ok do return
+	r := Reader{b = body, ok = true}
+	status = Steady(min(rd_u8(&r), u8(Steady.Moving)))
+	waited_us = rd_u32(&r)
+	return status, waited_us, r.ok
 }
 
 // off_keyboard (Android): a tap on an element of the app's that the keyboard did not cover in

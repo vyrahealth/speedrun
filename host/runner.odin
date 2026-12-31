@@ -1185,7 +1185,17 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 				el = find_element(r, d.sel, c.optional, -1) or_return
 			}
 		}
-		if d.point == "" do el, x, y = uncovered_point(r, d.sel, el, c.optional) or_return
+		el = at_rest(r, d.sel, el, c.optional) or_return
+		if d.point == "" do for _ in 0 ..< 2 {
+			reads := r.reads
+			el, x, y = uncovered_point(r, d.sel, el, c.optional) or_return
+			// Fork: Android: it dragged the element clear, or hid the keyboard: at rest again?
+			if r.dev.platform != .Android || r.reads == reads do break
+			rest_after_drag(r)
+			reads = r.reads
+			el = at_rest(r, d.sel, el, c.optional) or_return
+			if r.reads == reads do break
+		}
 		off_keyboard = r.dev.platform == .Android && d.point == "" && !r.keyboard_redo && !in_keyboard(r, el) &&
 			!keyboard_at(r, x, y)
 		n := r.h.nodes[el]
@@ -1413,6 +1423,33 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 		settle(r, d.settle_ms) or_return
 	}
 	return nil
+}
+
+// Fork: Android: before a tap, waits for the element to hold still, and finds it again where it came
+// to rest. A sheet sliding in or a row closing up moves by its views' translation, of which
+// Android sends no accessibility event: the settle took such a screen for quiet, the tree had the
+// element where it was mid-slide, and the tap landed beside it. The agent asks the app where the
+// element is, twice, STEADY_GAP_MS apart (the read counts as the first look). One that never
+// stops (a pulsing button) is tapped where it is after STEADY_MAX_MS.
+STEADY_GAP_MS :: 50
+STEADY_MAX_MS :: 1000
+STEADY_ROUNDS :: 3
+
+@(private = "file")
+at_rest :: proc(r: ^Runner, sel: ^Selector, el: int, optional: bool) -> (idx: int, err: Err) {
+	idx = el
+	if r.dev.platform != .Android do return
+	for _ in 0 ..< STEADY_ROUNDS {
+		status, waited_us, ok := op_steady(r.c, i32(idx), STEADY_GAP_MS, STEADY_MAX_MS)
+		if !ok do return idx, AGENT_LOST
+		if status == .Still do return
+		n := r.h.nodes[idx]
+		note(r, "%s %d,%d-%d,%d %v since the read: waited %.0f ms, reading again", n.class, n.left, n.top, n.right, n.bottom, status, f64(waited_us) / 1000)
+		if !read_screen(r) do return idx, AGENT_LOST
+		idx = find_element(r, sel, optional, -1) or_return
+		if status == .Moving do return
+	}
+	return
 }
 
 // Fork: Android: a drag ends with a finger lift, where it ended with a CANCEL. A list pulled past

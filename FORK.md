@@ -11,6 +11,9 @@ and is not supported by its author: for the released tool, go there.
 
 Changed files carry a `Fork:` comment where they differ.
 
+- `Agent.kt`, `host/main.odin`, `host/runner.odin`: before a tap on Android, the element's place is
+  asked of the app twice, 50 ms apart, and the tap waits until it holds still (a new agent call,
+  STEADY). A sheet that slides sends no accessibility events, so taps landed where it had been.
 - `host/runner.odin`: on Android a scroll's drags end with a finger lift, no longer with a CANCEL,
   and a tap waits until half a second after the last drag. A list pulled past its end took the next
   tap for a touch that stops it, and the tap was lost.

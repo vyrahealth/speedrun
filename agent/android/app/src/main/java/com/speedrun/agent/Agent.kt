@@ -146,6 +146,12 @@ internal object AgentLog {
  *   9 ERASE  i32 count                       -> u32 prep_us, u32 inject_us, u8 inject_path
  *        count DEL key presses; first the cursor at the end of the field's text when it holds
  *        no more than count characters (erase), so that they erase all of it.
+ *  28 STEADY i32 index, i32 gap_ms, i32 timeout_ms -> u8 status, u32 waited_us
+ *        (Fork) whether node `index` of the last SCREEN holds still: its place on the screen, asked
+ *        of the app itself (not of the node cache), the same twice, gap_ms apart. status: 0 =
+ *        still, and where that read had it; 1 = it moved, and has come to rest; 2 = not known (no
+ *        such node, or gone); 3 = still moving at the timeout. After 1 to 3 the next read starts
+ *        from an empty node cache: what moved without an event is in it where it was.
  *  12 MARK                                   -> (empty)
  *        an action without input: the next SETTLE measures from here (waiting for a screen
  *        that is already changing, e.g. waitForAnimationToEnd).
@@ -220,6 +226,7 @@ private object Op {
     const val FOCUS = 25
     const val TYPE_PACED = 26
     const val TAP_OFF_KEYBOARD = 27
+    const val STEADY = 28 // Fork
 }
 
 // SWIPE without fling: pointer still for this long before lifting. Past the VelocityTracker's
@@ -463,6 +470,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
             Op.LABEL -> writeStr(AppLabel.of(readStr(input)) ?: "")
             Op.PERMS -> writePermissions(readStr(input))
             Op.FOCUS -> writeFocus()
+            Op.STEADY -> writeSteady(input.readInt(), input.readInt(), input.readInt())
             Op.LAUNCHED -> body.writeByte(if (launched(readStr(input), input.readInt())) 1 else 0)
             else -> throw IOException("unknown op $op")
         }
@@ -477,9 +485,51 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
 
     /** Empties the node cache before a read while Compose shows (composeShown). */
     private fun freshNodes() {
-        if (!composeShown) return
+        if (!composeShown && !staleNodes) return
+        staleNodes = false
         if (android.os.Build.VERSION.SDK_INT >= 34) ua.clearCache()
         else ua.serviceInfo = serviceInfo // setting it clears the cache
+    }
+
+    // Fork: something moved with no accessibility event (writeSteady): the cache has it where it was.
+    private var staleNodes = false
+    // Fork: the last SCREEN's nodes, in its order, and when each was read (elapsedRealtimeNanos).
+    private val screenNodes = ArrayList<AccessibilityNodeInfo>(512)
+    private var screenReadAt = 0L
+
+    /** Fork: see STEADY in the protocol. */
+    private fun writeSteady(index: Int, gapMs: Int, timeoutMs: Int) {
+        val start = SystemClock.elapsedRealtimeNanos()
+        val gap = gapMs.coerceIn(1, 1000).toLong()
+        val end = start + timeoutMs.coerceIn(0, 10_000) * 1_000_000L
+        val n = screenNodes.getOrNull(index)
+        var status = 2
+        if (n != null) {
+            val was = Rect()
+            val at = Rect()
+            n.getBoundsInScreen(was)
+            // The read itself is the first look: only what is left of the gap since it is waited.
+            val left = gap - (start - screenReadAt) / 1_000_000L
+            if (left > 0) Thread.sleep(left)
+            var moved = false
+            while (n.refresh()) { // refresh() goes past the node cache
+                n.getBoundsInScreen(at)
+                if (at == was) {
+                    status = if (moved) 1 else 0
+                    break
+                }
+                moved = true
+                was.set(at)
+                if (SystemClock.elapsedRealtimeNanos() >= end) {
+                    status = 3
+                    break
+                }
+                Thread.sleep(gap)
+            }
+        }
+        if (status != 0) staleNodes = true
+        body.writeByte(status)
+        body.writeInt(((SystemClock.elapsedRealtimeNanos() - start) / 1000).toInt())
     }
 
     /**
@@ -641,6 +691,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
     /** All windows, as flows see them (see SCREEN in the protocol). */
     private fun writeScreen() {
         freshNodes()
+        screenNodes.clear()
         treeBuf.reset()
         var count = 0
         walkCompose = false
@@ -669,6 +720,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
             count += walkVisible(root, app = w.type == AccessibilityWindowInfo.TYPE_APPLICATION)
             anyStalled = anyStalled || stalled
         }
+        screenReadAt = SystemClock.elapsedRealtimeNanos()
         count += writeToast(screen)
         composeShown = walkCompose
         tree.flush()
@@ -700,6 +752,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
             // A WebView's content is often reported invisible, so keep all of it.
             val web = inWebView.removeLast() || n.className?.contains("WebView") == true
             writeNode(n, depth)
+            screenNodes.add(n)
             count++
             if (app && !walkCompose && isCompose(n)) walkCompose = true
             for (i in n.childCount - 1 downTo 0) {
