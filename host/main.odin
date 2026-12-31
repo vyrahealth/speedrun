@@ -43,6 +43,7 @@ Op :: enum u8 {
 	Type_Paced  = 26, // Android agent: Type, each key once the one before changed the field
 	Tap_Off_Keyboard = 27, // Android agent: Tap, not made when the keyboard has come over the point
 	Steady      = 28, // Fork: Android agent: whether a node of the last screen read holds still
+	Ends        = 29, // Fork: Android agent: where the list at a point can still scroll, up and down
 }
 
 KEYCODE_BACK :: 4
@@ -453,12 +454,24 @@ Steady :: enum u8 {
 	Keyboard, // the keyboard had just come or gone: waited for, read again
 }
 
-op_steady :: proc(c: ^Conn, index, gap_ms, timeout_ms: i32) -> (status: Steady, waited_us: u32, ok: bool) {
-	req: [13]byte
+// Fork: where the list at x, y can still go: 1 back (up), 2 forward (down), 3 both, 0 nowhere or none.
+op_ends :: proc(c: ^Conn, x, y: i32) -> (ends: u8, ok: bool) {
+	req: [9]byte
+	req[0] = u8(Op.Ends)
+	put_i32(req[1:5], x)
+	put_i32(req[5:9], y)
+	body: []byte
+	body, _, ok = call(c, req[:])
+	return body[0] if ok && len(body) > 0 else 0, ok
+}
+
+op_steady :: proc(c: ^Conn, index, gap_ms, timeout_ms, keyboard_ms: i32) -> (status: Steady, waited_us: u32, ok: bool) {
+	req: [17]byte
 	req[0] = u8(Op.Steady)
 	put_i32(req[1:5], index)
 	put_i32(req[5:9], gap_ms)
 	put_i32(req[9:13], timeout_ms)
+	put_i32(req[13:17], keyboard_ms)
 	body: []byte
 	body, _, ok = call(c, req[:])
 	if !ok do return

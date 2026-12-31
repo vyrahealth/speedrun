@@ -14,7 +14,8 @@ Changed files carry a `Fork:` comment where they differ.
 - `Agent.kt`, `host/main.odin`, `host/runner.odin`: before a tap on Android, the element's place is
   asked of the app twice, 50 ms apart, and the tap waits until it holds still (a new agent call,
   STEADY). A sheet that slides sends no accessibility events, so taps landed where it had been.
-- `Agent.kt`: a tap waits until the keyboard has been up, or gone, for half a second.
+- `Agent.kt`, `host/runner.odin`: a tap waits until the keyboard has been up, or gone, for half a
+  second, and after a tap on a text field it gives the keyboard time to come.
 - `Agent.kt`: a switch or checkbox is read from the app on every read, not from Android's node
   cache. One that changes without an accessibility event kept its old state.
 - `Agent.kt`: a swipe's last MOVE no longer comes together with its lift, as in `adb shell input
@@ -26,6 +27,6 @@ Changed files carry a `Fork:` comment where they differ.
 - `host/runner.odin`: on Android two taps on the same spot come 0.7 s apart at least. Buttons that
   drop a quick second press lost the second one.
 - `Agent.kt`, `host/runner.odin`: on Android a scroll's drags end with a finger lift, no longer with
-  a CANCEL, where a list can scroll, and a tap waits until half a second after the last drag. A list
-  pulled past its end took the next tap for a touch that stops it, and the tap was lost.
+  a CANCEL, when they left the list at its end, and a tap waits until half a second after the last
+  drag. A list pulled past its end took the next tap for a touch that stops it, and it was lost.
 - `host/runner.odin`: on Android a card drawn under an element no longer counts as covering it.

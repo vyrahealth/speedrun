@@ -91,6 +91,7 @@ Runner :: struct {
 	keyboard_redo:        bool, // Android: tap is finding its element again after keyboard_came
 	taps:                 [8]Tap_Spot, // Fork: the last taps (same_spot_wait)
 	taps_n:               int,
+	field_tapped:         time.Tick, // Fork: Android: when a text field was, until the next tap (at_rest)
 	drag_ended:           time.Tick, // Fork: Android: when the last drag did, until a tap (rest_after_drag)
 	c:                    ^Conn,
 	dev:                  ^Device, // platform, simulator (iOS app control goes through simctl)
@@ -1190,20 +1191,35 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 				el = find_element(r, d.sel, c.optional, -1) or_return
 			}
 		}
-		if s := r.h.nodes[el]; same_spot_wait(r, s.left + (s.right - s.left) / 2, s.top + (s.bottom - s.top) / 2) {
-			if !read_screen(r) do return AGENT_LOST
-			el = find_element(r, d.sel, c.optional, -1) or_return
-		}
+		// Fork: Android: the element holds still (at_rest), and the spot was not just tapped.
 		el = at_rest(r, d.sel, el, c.optional) or_return
 		if d.point == "" do for _ in 0 ..< 2 {
 			reads := r.reads
 			el, x, y = uncovered_point(r, d.sel, el, c.optional) or_return
-			// Fork: Android: it dragged the element clear, or hid the keyboard: at rest again?
+			// It dragged the element clear, or hid the keyboard: at rest again?
 			if r.dev.platform != .Android || r.reads == reads do break
 			rest_after_drag(r)
 			reads = r.reads
+			was := node_center(r.h.nodes[el])
 			el = at_rest(r, d.sel, el, c.optional) or_return
 			if r.reads == reads do break
+			now := node_center(r.h.nodes[el])
+			x, y = x + now.x - was.x, y + now.y - was.y
+		}
+		if r.dev.platform == .Android {
+			sx, sy := x, y
+			if d.point != "" {
+				p := eval(r, d.point) or_return
+				if px, py, ok := relative_point(p, r.h.nodes[el]); ok do sx, sy = px, py
+			}
+			if same_spot_wait(r, sx, sy) {
+				was := node_center(r.h.nodes[el])
+				if !read_screen(r) do return AGENT_LOST
+				el = find_element(r, d.sel, c.optional, -1) or_return
+				el = at_rest(r, d.sel, el, c.optional) or_return
+				now := node_center(r.h.nodes[el])
+				x, y = x + now.x - was.x, y + now.y - was.y
+			}
 		}
 		off_keyboard = r.dev.platform == .Android && d.point == "" && !r.keyboard_redo && !in_keyboard(r, el) &&
 			!keyboard_at(r, x, y)
@@ -1268,6 +1284,7 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 			}
 		}
 		tapped_at := time.tick_now()
+		if on_field do r.field_tapped = tapped_at
 		res := settle_status(r, d.settle_ms) or_return
 		status := res.status
 		read_since_tap = false
@@ -1434,6 +1451,11 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 	return nil
 }
 
+@(private = "file")
+node_center :: proc(n: H_Node) -> [2]i32 {
+	return {n.left + (n.right - n.left) / 2, n.top + (n.bottom - n.top) / 2}
+}
+
 // Fork: a tap made, and when.
 Tap_Spot :: struct {
 	x, y: i32,
@@ -1473,13 +1495,20 @@ same_spot_wait :: proc(r: ^Runner, x, y: i32) -> (waited: bool) {
 STEADY_GAP_MS :: 50
 STEADY_MAX_MS :: 1000
 STEADY_ROUNDS :: 3
+KEYBOARD_COME_REST_MS :: 800
 
 @(private = "file")
 at_rest :: proc(r: ^Runner, sel: ^Selector, el: int, optional: bool) -> (idx: int, err: Err) {
 	idx = el
 	if r.dev.platform != .Android do return
 	for _ in 0 ..< STEADY_ROUNDS {
-		status, waited_us, ok := op_steady(r.c, i32(idx), STEADY_GAP_MS, STEADY_MAX_MS)
+		// A field was just tapped: its keyboard is given until KEYBOARD_COME_REST_MS after that.
+		keyboard: i32
+		if r.field_tapped != {} {
+			keyboard = max(i32(KEYBOARD_COME_REST_MS - time.duration_milliseconds(time.tick_since(r.field_tapped))), 0)
+			r.field_tapped = {}
+		}
+		status, waited_us, ok := op_steady(r.c, i32(idx), STEADY_GAP_MS, STEADY_MAX_MS, keyboard)
 		if !ok do return idx, AGENT_LOST
 		if status == .Still do return
 		n := r.h.nodes[idx]
@@ -2403,7 +2432,7 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 	// covers after two is no cover: views a list shows through (a closed side drawer that
 	// accessibility still places on screen), and covers stop counting for this scroll.
 	clears := 0
-	at_end := 0 // Fork: drags in a row that moved nothing (below)
+	ends: u8 // Fork: Android: where the list could still go before the last drag (op_ends)
 	seen: bool // the last read showed the element partly, at seen_frame
 	seen_frame: [4]i32
 	for {
@@ -2474,18 +2503,21 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 				// and nothing scrolled (issue #25).
 				if still && !sideways do cy, placed = r.h_px / 2, false
 				if !sideways && !placed do cy, placed = drag_start(r, cx, cy, dir)
-				// Fork: Android, up and down: at the list's end (two drags in a row moved
-				// nothing) and the element nowhere: go back over the list the other way, and so
-				// on until the timeout. A card that came in above, its data late, was passed
-				// before it was there, and every drag after pulled at the end of the list until
-				// the scroll failed.
+				// Fork: Android, up and down: a drag that took the list to its end, and the
+				// element nowhere: go back over the list the other way, and so on until the
+				// timeout. A card that came in above, its data late, was passed before it was
+				// there, and every drag after pulled at the end of the list until the scroll
+				// failed. Only on arriving at an end: a list at its end from the start, or that
+				// cannot scroll (yet), is not pulled the other way (a sheet would close, a page
+				// refresh).
 				if r.dev.platform == .Android && !sideways {
-					at_end = at_end + 1 if still && el < 0 else 0
-					if at_end == 2 {
-						at_end = 0
+					now, ok := op_ends(r.c, cx, cy)
+					if !ok do return AGENT_LOST
+					if el < 0 && ends != 0 && now != ends && (now == 1 || now == 2) {
 						ey = r.h_px - ey
 						note(r, "the list's end, and nothing found: going back over it")
 					}
+					ends = now
 				}
 				// Shown under something drawn over it (a sticky footer or header), which would
 				// take a tap: drag it just clear.
@@ -2552,11 +2584,15 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 				tx, ty = bx, by
 			}
 		}
+		if r.dev.platform == .Android && !sideways {
+			ok: bool
+			if ends, ok = op_ends(r.c, cx, cy); !ok do return AGENT_LOST
+		}
 		swiped, swiped_from, _ = time.tick_now(), watched(r, cx, cy, !sideways)
 		last_sig = swiped_from
 		note(r, "drag %d,%d -> %d,%d", cx, cy, tx, ty)
 		// Android: an up or down drag ends with a CANCEL (a starved emulator flung a long list
-		// past its row on the lift; Fork: only where no list scrolls, the agent's scrollsAt); a
+		// past its row on the lift; Fork: but for a list the drag left at an end, the agent's drag); a
 		// sideways one lifts, for a paging list to snap.
 		if _, ok := op_swipe(r.c, cx, cy, tx, ty, SCROLL_DRAG_MS, cancel = !sideways); !ok do return AGENT_LOST
 		r.drag_ended = time.tick_now()
@@ -3285,6 +3321,15 @@ compile :: proc(r: ^Runner, pattern: string) -> (rx: ^Rx, err: Err) {
 	if plain != engine {
 		for j in JAVA_ONLY_REGEX do if strings.contains(plain, j) {
 			return nil, fmt.aprintf("regex `%s` uses `%s`, which this runner's regex engine does not support", shortened(pattern), j, allocator = r.alloc)
+		}
+		// Java's escapes of a letter that JavaScript lacks, or reads as the letter itself.
+		for i := 0; i + 1 < len(engine); i += 1 do if engine[i] == '\\' {
+			i += 1
+			c := engine[i]
+			letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+			if letter && !strings.contains_rune("dDwWsSbBnrtf", rune(c)) {
+				return nil, fmt.aprintf("regex `%s` uses `\\%c`, which this runner's regex engine does not support", shortened(pattern), rune(c), allocator = r.alloc)
+			}
 		}
 		key := strings.clone(pattern, r.alloc)
 		entry := Rx{pattern = strings.clone(engine, r.alloc), look = r}
