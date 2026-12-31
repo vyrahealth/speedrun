@@ -634,6 +634,11 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
     }
 
     private fun writeNode(n: AccessibilityNodeInfo, depth: Int) {
+        // Fork: a switch or checkbox is read from the app, past the node cache. React Native's
+        // `accessibilityState={{checked}}` changes what the node says without an accessibility
+        // event (it sends one only for the view with accessibility focus, a screen reader's), so
+        // nothing evicts the cached one: a switch turned off read as on for good.
+        if (n.isCheckable) n.refresh()
         n.getBoundsInScreen(bounds)
         tree.writeShort(depth)
         tree.writeInt(bounds.left)
