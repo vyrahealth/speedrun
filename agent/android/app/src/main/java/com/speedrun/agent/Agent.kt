@@ -1116,9 +1116,14 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
                 val wait = last + SWIPE_STEP_MS - SystemClock.uptimeMillis()
                 if (wait > 0) Thread.sleep(wait)
                 val at = SystemClock.uptimeMillis()
+                // Fork: no MOVE to the end as the finger lifts there: `adb shell input swipe`
+                // sends none. Android can hand the app a sample it extrapolated past the finger;
+                // a MOVE to the end in the same few milliseconds is then a jump back, and the
+                // speed at the lift came out backward: on an Android 13 phone (90 Hz) a page
+                // swiped to its top flung itself away from it again.
+                if (at >= end && swipeMoves > 0) break
                 val f = if (at >= end) 1f else (at - down).toFloat() / duration
-                // The last one goes with the lift, not a frame before it.
-                injectMotion(touch(down, at, MotionEvent.ACTION_MOVE, x1 + dx * f, y1 + dy * f), sync = at < end)
+                injectMotion(touch(down, at, MotionEvent.ACTION_MOVE, x1 + dx * f, y1 + dy * f), sync = true)
                 swipeMoves++
                 swipeGapMs = maxOf(swipeGapMs, at - last)
                 last = at
