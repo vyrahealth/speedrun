@@ -16,6 +16,8 @@ Changed files carry a `Fork:` comment where they differ.
   STEADY). A sheet that slides sends no accessibility events, so taps landed where it had been.
 - `Agent.kt`: a switch or checkbox is read from the app on every read, not from Android's node
   cache. One that changes without an accessibility event kept its old state.
+- `host/runner.odin`: on Android `scrollUntilVisible` turns round at the list's end when it has not
+  found the element, and looks again on the way back. It used to pull at the end until it failed.
 - `host/runner.odin`: on Android two taps on the same spot come 0.7 s apart at least. Buttons that
   drop a quick second press lost the second one.
 - `host/runner.odin`: on Android a scroll's drags end with a finger lift, no longer with a CANCEL,

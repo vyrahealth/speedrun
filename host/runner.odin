@@ -2408,6 +2408,7 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 	// covers after two is no cover: views a list shows through (a closed side drawer that
 	// accessibility still places on screen), and covers stop counting for this scroll.
 	clears := 0
+	at_end := 0 // Fork: drags in a row that moved nothing (below)
 	seen: bool // the last read showed the element partly, at seen_frame
 	seen_frame: [4]i32
 	for {
@@ -2478,6 +2479,19 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 				// and nothing scrolled (issue #25).
 				if still && !sideways do cy, placed = r.h_px / 2, false
 				if !sideways && !placed do cy, placed = drag_start(r, cx, cy, dir)
+				// Fork: Android, up and down: at the list's end (two drags in a row moved
+				// nothing) and the element nowhere: go back over the list the other way, and so
+				// on until the timeout. A card that came in above, its data late, was passed
+				// before it was there, and every drag after pulled at the end of the list until
+				// the scroll failed.
+				if r.dev.platform == .Android && !sideways {
+					at_end = at_end + 1 if still && el < 0 else 0
+					if at_end == 2 {
+						at_end = 0
+						ey = r.h_px - ey
+						note(r, "the list's end, and nothing found: going back over it")
+					}
+				}
 				// Shown under something drawn over it (a sticky footer or header), which would
 				// take a tap: drag it just clear.
 				tx, ty := ex, ey
