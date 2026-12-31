@@ -1520,6 +1520,19 @@ at_rest :: proc(r: ^Runner, sel: ^Selector, el: int, optional: bool) -> (idx: in
 	return
 }
 
+// Fork: a drag that does not fling, and when it ended (rest_after_drag).
+@(private = "file")
+drag_over :: proc(r: ^Runner, x1, y1, x2, y2: i32, cancel: bool) -> Err {
+	res, ok := op_swipe(r.c, x1, y1, x2, y2, SCROLL_DRAG_MS, cancel = cancel)
+	if !ok do return AGENT_LOST
+	r.drag_ended = time.tick_now()
+	switch res.drag_end {
+	case 2: note(r, "no list scrolls there: the drag cancelled, not lifted")
+	case 3: note(r, "the list flung on the lift: stopped")
+	}
+	return nil
+}
+
 // Fork: Android: how long after a drag a tap waits. A list pulled past its end stretches (Android
 // 12 on) and comes back after the lift; a touch meanwhile is taken to stop it, and a tap did
 // nothing: 0.2 s after the lift 3 taps of 3 lost, from 0.35 s on none of 7 (Android 15).
@@ -1964,8 +1977,7 @@ uncovered_point :: proc(r: ^Runner, sel: ^Selector, el: int, optional: bool) -> 
 		}
 		note(r, "%s covered by %s: drag %d,%d -> %d,%d", n.class, c.class, cx, cy, tx, ty)
 		frame := [4]i32{n.left, n.top, n.right, n.bottom}
-		if _, ok := op_swipe(r.c, cx, cy, tx, ty, SCROLL_DRAG_MS, cancel = vertical); !ok do return idx, x, y, AGENT_LOST
-		r.drag_ended = time.tick_now()
+		drag_over(r, cx, cy, tx, ty, vertical) or_return
 		// Android injects the drag at once, stamped as if it had just ended (see scroll_until).
 		if r.dev.platform == .Android do time.sleep(time.Duration(SCROLL_DRAG_MS + 60 + 20) * time.Millisecond)
 		settle(r, no_change_ms = 500) or_return
@@ -2531,8 +2543,7 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 				swiped, swiped_from, _ = time.tick_now(), watched(r, cx, cy, !sideways)
 				last_sig = swiped_from
 				note(r, "drag %d,%d -> %d,%d", cx, cy, tx, ty)
-				if _, ok := op_swipe(r.c, cx, cy, tx, ty, SCROLL_DRAG_MS, cancel = !sideways); !ok do return AGENT_LOST
-				r.drag_ended = time.tick_now()
+				drag_over(r, cx, cy, tx, ty, !sideways) or_return
 				continue
 			}
 			// The element was on screen before the drag too (centering it, clearing a cover):
@@ -2592,10 +2603,9 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 		last_sig = swiped_from
 		note(r, "drag %d,%d -> %d,%d", cx, cy, tx, ty)
 		// Android: an up or down drag ends with a CANCEL (a starved emulator flung a long list
-		// past its row on the lift; Fork: but for a list the drag left at an end, the agent's drag); a
+		// past its row on the lift; Fork: but where a list scrolls, the agent's drag); a
 		// sideways one lifts, for a paging list to snap.
-		if _, ok := op_swipe(r.c, cx, cy, tx, ty, SCROLL_DRAG_MS, cancel = !sideways); !ok do return AGENT_LOST
-		r.drag_ended = time.tick_now()
+		drag_over(r, cx, cy, tx, ty, !sideways) or_return
 		moving = true
 		if time.tick_now()._nsec >= end do break
 	}

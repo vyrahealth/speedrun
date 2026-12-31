@@ -156,6 +156,7 @@ Action_Result :: struct {
 	moves:      int,
 	gap_ms:     u32,
 	gesture_ms: u32,
+	drag_end:   u8, // Fork: Android, a SWIPE without fling: 1 a lift, 2 a CANCEL, 3 a lift and a fling stopped
 }
 
 Conn :: struct {
@@ -441,6 +442,7 @@ read_touch :: proc(body: []byte) -> (res: Action_Result, ok: bool) {
 		res.moves = int(rd_u16(&r))
 		res.gap_ms = rd_u32(&r)
 		res.gesture_ms = rd_u32(&r)
+		if r.off < len(r.b) do res.drag_end = rd_u8(&r)
 	}
 	return res, r.ok
 }
