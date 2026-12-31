@@ -89,6 +89,8 @@ Runner :: struct {
 	new_window_touch:     bool, // Android: the last touch was the first in its window (one that had just come)
 	keyboard_came:        bool, // Android: the last tap was not made, the keyboard come over its point (op_tap)
 	keyboard_redo:        bool, // Android: tap is finding its element again after keyboard_came
+	taps:                 [8]Tap_Spot, // Fork: the last taps (same_spot_wait)
+	taps_n:               int,
 	drag_ended:           time.Tick, // Fork: Android: when the last drag did, until a tap (rest_after_drag)
 	c:                    ^Conn,
 	dev:                  ^Device, // platform, simulator (iOS app control goes through simctl)
@@ -1106,6 +1108,7 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 		ok: bool
 		x, y, ok = parse_point(p, r.w, r.h_px)
 		if !ok do return fmt.aprintf("invalid point `%s`", p, allocator = r.alloc)
+		same_spot_wait(r, x, y)
 	} else {
 		el := find_element(r, d.sel, c.optional, -1) or_return
 		// Under a loading overlay (loading_cover), the tap would land on the overlay: wait for
@@ -1184,6 +1187,10 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 				note(r, "moving: waited %.0f ms", us(t) / 1000)
 				el = find_element(r, d.sel, c.optional, -1) or_return
 			}
+		}
+		if s := r.h.nodes[el]; same_spot_wait(r, s.left + (s.right - s.left) / 2, s.top + (s.bottom - s.top) / 2) {
+			if !read_screen(r) do return AGENT_LOST
+			el = find_element(r, d.sel, c.optional, -1) or_return
 		}
 		el = at_rest(r, d.sel, el, c.optional) or_return
 		if d.point == "" do for _ in 0 ..< 2 {
@@ -1425,6 +1432,36 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 	return nil
 }
 
+// Fork: a tap made, and when.
+Tap_Spot :: struct {
+	x, y: i32,
+	at:   time.Tick,
+}
+
+// Fork: Android: two taps of a flow on the same spot come SAME_SPOT_GAP_MS apart at least. Many
+// apps drop a second press on a button within half a second (against a double tap submitting
+// twice), and Android itself reads two taps within 300 ms as a double tap. A form whose Next
+// becomes the next step's Save is one button to the app, and a flow got back to it in under
+// 200 ms: the press was dropped, with nothing on screen to tell. Waiting first, instead of
+// tapping again after, never presses anything twice. Not for a command's own repeats (repeat:,
+// doubleTapOn). SAME_SPOT_PX: a fraction of the screen's width, about a fingertip.
+SAME_SPOT_GAP_MS :: 700
+
+@(private = "file")
+same_spot_wait :: proc(r: ^Runner, x, y: i32) -> (waited: bool) {
+	if r.dev.platform != .Android do return false
+	near := max(r.w / 20, 16)
+	left: time.Duration
+	for s in r.taps {
+		if s.at == {} || abs(s.x - x) > near || abs(s.y - y) > near do continue
+		left = max(left, SAME_SPOT_GAP_MS * time.Millisecond - time.tick_since(s.at))
+	}
+	if left <= 0 do return false
+	note(r, "the spot was tapped a moment ago: waiting %.0f ms", time.duration_milliseconds(left))
+	time.sleep(left)
+	return true
+}
+
 // Fork: Android: before a tap, waits for the element to hold still, and finds it again where it came
 // to rest. A sheet sliding in or a row closing up moves by its views' translation, of which
 // Android sends no accessibility event: the settle took such a screen for quiet, the tree had the
@@ -1500,6 +1537,10 @@ frame_hold :: proc(r: ^Runner, unknown: bool, class: string) -> bool {
 
 @(private = "file")
 tap_at :: proc(r: ^Runner, x, y: i32, frame: bool, off_keyboard := false) -> Err {
+	defer {
+		r.taps[r.taps_n % len(r.taps)] = {x, y, time.tick_now()}
+		r.taps_n += 1
+	}
 	note(r, "tap at %d,%d%s", x, y, fmt.tprintf(" (held %d ms)", IOS_FRAME_TAP_MS) if frame else "")
 	res: Action_Result
 	ok: bool
