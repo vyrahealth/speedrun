@@ -8,3 +8,9 @@ and is not supported by its author: for the released tool, go there.
 
 - `.github/workflows/fork-build.yml`: added. Builds the Linux package with every tool pinned.
 - `agent/android/gradle/wrapper/gradle-wrapper.properties`: Gradle's SHA-256 added.
+
+Changed files carry a `Fork:` comment where they differ.
+
+- `host/runner.odin`: on Android a scroll's drags end with a finger lift, no longer with a CANCEL,
+  and a tap waits until half a second after the last drag. A list pulled past its end took the next
+  tap for a touch that stops it, and the tap was lost.
