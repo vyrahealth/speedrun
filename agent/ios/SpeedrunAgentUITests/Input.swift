@@ -296,6 +296,10 @@ final class Input {
         var value: String?
         init(_ field: XCUIElementSnapshot?) {
             frame = field?.frame
+            // Fork: a real iPhone puts its keyboard away at the first key, and the field moves down
+            // (and grows with its text): the same field. Typed a key at a time, as into a row of
+            // one-digit boxes, 20 characters took 7 s.
+            if RealPhone.on, let f = frame { frame = CGRect(x: f.minX, y: 0, width: f.width, height: 0) }
             value = field.map(Input.shownValue)
         }
     }
