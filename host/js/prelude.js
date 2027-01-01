@@ -1245,6 +1245,19 @@
 			fakerText = text
 		},
 		random,
+		// Fork: whether a pattern matches a whole text, as '1' or '0' (js_matches): for the
+		// patterns with a look-around, which the runner's own engine lacks.
+		matches(text) {
+			const [pattern, value] = JSON.parse(text)
+			const source = '^(?:' + pattern + ')$'
+			let re
+			try {
+				re = new RegExp(source, 'isu')
+			} catch (e) {
+				re = new RegExp(source, 'is') // an escape `u` does not take
+			}
+			return re.test(value) ? '1' : '0'
+		},
 		run(script) {
 			for (const k of Object.getOwnPropertyNames(g)) {
 				if (!baseline.has(k)) {

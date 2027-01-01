@@ -85,6 +85,15 @@ js_start :: proc(r: ^Runner) -> Err {
 	return nil
 }
 
+// Fork: whether `pattern` matches all of `value`, by the JavaScript engine's regexes (compile).
+js_matches :: proc(r: ^Runner, pattern, value: string) -> (matched: bool, err: Err) {
+	js_start(r) or_return
+	data, merr := json.marshal([2]string{pattern, value}, allocator = context.temp_allocator)
+	if merr != nil do return false, "cannot pass a regex to the JavaScript engine"
+	out := js_call(r, "matches", string(data)) or_return
+	return out == "1", nil
+}
+
 js_stop :: proc(r: ^Runner) {
 	if r.js != nil do sr_js_free(r.js)
 	r.js = nil

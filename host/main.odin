@@ -42,6 +42,8 @@ Op :: enum u8 {
 	Focus       = 25, // Android agent: the editable field with the input focus
 	Type_Paced  = 26, // Android agent: Type, each key once the one before changed the field
 	Tap_Off_Keyboard = 27, // Android agent: Tap, not made when the keyboard has come over the point
+	Steady      = 28, // Fork: Android agent: whether a node of the last screen read holds still
+	Ends        = 29, // Fork: Android agent: where the list at a point can still scroll, up and down
 }
 
 KEYCODE_BACK :: 4
@@ -154,6 +156,7 @@ Action_Result :: struct {
 	moves:      int,
 	gap_ms:     u32,
 	gesture_ms: u32,
+	drag_end:   u8, // Fork: Android, a SWIPE without fling: 1 a lift, 2 a CANCEL, 3 a CANCEL, no list there
 }
 
 Conn :: struct {
@@ -439,8 +442,45 @@ read_touch :: proc(body: []byte) -> (res: Action_Result, ok: bool) {
 		res.moves = int(rd_u16(&r))
 		res.gap_ms = rd_u32(&r)
 		res.gesture_ms = rd_u32(&r)
+		if r.off < len(r.b) do res.drag_end = rd_u8(&r)
 	}
 	return res, r.ok
+}
+
+// Fork: what the Android agent's STEADY says of a node of the last screen read.
+Steady :: enum u8 {
+	Still,   // where that read had it, not moving
+	Moved,   // it moved, and has come to rest: read again
+	Unknown, // no such node, or gone
+	Moving,  // still moving at the timeout
+	Keyboard, // the keyboard had just come or gone: waited for, read again
+}
+
+// Fork: where the list at x, y can still go: 1 back (up), 2 forward (down), 3 both, 0 nowhere or none.
+op_ends :: proc(c: ^Conn, x, y: i32) -> (ends: u8, ok: bool) {
+	req: [9]byte
+	req[0] = u8(Op.Ends)
+	put_i32(req[1:5], x)
+	put_i32(req[5:9], y)
+	body: []byte
+	body, _, ok = call(c, req[:])
+	return body[0] if ok && len(body) > 0 else 0, ok
+}
+
+op_steady :: proc(c: ^Conn, index, gap_ms, timeout_ms, keyboard_ms: i32) -> (status: Steady, waited_us: u32, ok: bool) {
+	req: [17]byte
+	req[0] = u8(Op.Steady)
+	put_i32(req[1:5], index)
+	put_i32(req[5:9], gap_ms)
+	put_i32(req[9:13], timeout_ms)
+	put_i32(req[13:17], keyboard_ms)
+	body: []byte
+	body, _, ok = call(c, req[:])
+	if !ok do return
+	r := Reader{b = body, ok = true}
+	status = Steady(min(rd_u8(&r), u8(Steady.Keyboard)))
+	waited_us = rd_u32(&r)
+	return status, waited_us, r.ok
 }
 
 // off_keyboard (Android): a tap on an element of the app's that the keyboard did not cover in
