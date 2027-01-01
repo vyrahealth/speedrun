@@ -2816,7 +2816,9 @@ swipe_points :: proc(r: ^Runner, x1, y1, x2, y2, duration: i32, settle_ms: Maybe
 	touch_taken(r, res, x1, y1) or_return
 	settle(r, settle_ms) or_return
 	r.drag_ended = time.tick_now()
-	return still_after_swipe(r)
+	// Not for a swipe with a settle time of its own (waitToSettleTimeoutMs): it asked not to wait.
+	if _, own := settle_ms.?; !own do still_after_swipe(r)
+	return nil
 }
 
 // Fork: Android: after a swipe the screen has to stay the same for SWIPE_STILL_MS (at most
@@ -2827,20 +2829,21 @@ SWIPE_STILL_MS :: 400
 SWIPE_STILL_MAX_MS :: 2000
 
 @(private = "file")
-still_after_swipe :: proc(r: ^Runner) -> Err {
-	if r.dev.platform != .Android do return nil
+still_after_swipe :: proc(r: ^Runner) {
+	if r.dev.platform != .Android do return
+	// A read that fails is the next command's to recover from: the swipe is made, and run again it
+	// would turn the wheel twice.
+	if !read_screen(r) do return
 	start := time.tick_now()
 	since := start
-	if !read_screen(r) do return AGENT_LOST
 	// Both: the hash has the places and texts, the content the descriptions (a wheel's value is one).
 	hash, content := r.h.hash, r.h.content
 	for time.tick_since(since) < SWIPE_STILL_MS * time.Millisecond && time.tick_since(start) < SWIPE_STILL_MAX_MS * time.Millisecond {
 		time.sleep(30 * time.Millisecond)
-		if !read_screen(r) do return AGENT_LOST
+		if !read_screen(r) do return
 		if r.h.hash != hash || r.h.content != content do hash, content, since = r.h.hash, r.h.content, time.tick_now()
 	}
 	if since != start do note(r, "the screen still changed %.0f ms after the swipe had settled", time.duration_milliseconds(time.tick_diff(start, since)))
-	return nil
 }
 
 @(private = "file")
