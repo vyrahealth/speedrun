@@ -44,14 +44,35 @@ android_set_all_permissions :: proc(r: ^Runner, app, value: string) {
 	grant := value == "allow"
 	// From the agent (~5 ms): only what is not in the wanted state yet costs a shell call.
 	if perms, ok := op_perms(r.c, app, context.temp_allocator); ok {
+		// Fork: the runtime permissions in one command, side by side on the device: a fresh start
+		// has a dozen to grant, ~40 ms each when sent one at a time. The agent runs no shell and
+		// splits on spaces, hence `sh -c` with ${IFS} for them (a permission's name has none).
+		verb := "grant" if grant else "revoke"
+		todo := make([dynamic]string, 0, len(perms), context.temp_allocator)
 		for p in perms {
 			if p.name == "android.permission.MANAGE_EXTERNAL_STORAGE" {
 				want: u8 = 0 if grant else 2 if value == "deny" else 3
 				if p.app_op_mode != want do android_set_permission(r, app, p.name, value)
 			} else if p.runtime && p.granted != grant {
-				_ = shell(r, "pm %s %s %s", "grant" if grant else "revoke", app, p.name)
+				append(&todo, p.name)
 			}
 		}
+		if len(todo) > 2 && plain_names(todo[:]) && plain_names({app}) {
+			b := strings.builder_make(context.temp_allocator)
+			strings.write_string(&b, "sh -c ")
+			for name in todo do fmt.sbprintf(&b, "pm${{IFS}}%s${{IFS}}%s${{IFS}}%s&", verb, app, name)
+			strings.write_string(&b, "wait")
+			_ = shell(r, "%s", strings.to_string(b))
+			// Checked, as a shell that could not run it says nothing: what it left is set one by one.
+			after, read := op_perms(r.c, app, context.temp_allocator)
+			if read {
+				left := make([dynamic]string, 0, len(todo), context.temp_allocator)
+				for p in after do if p.runtime && p.granted != grant do append(&left, p.name)
+				if len(left) < len(todo) && len(left) > 0 do note(r, "%d permissions not set at once", len(left))
+				todo = left
+			}
+		}
+		for name in todo do _ = shell(r, "pm %s %s %s", verb, app, name)
 		return
 	}
 	out := shell(r, "dumpsys package %s", app)
@@ -75,6 +96,15 @@ android_set_all_permissions :: proc(r: ^Runner, app, value: string) {
 			_ = shell(r, "pm revoke %s %s", app, perm)
 		}
 	}
+}
+
+// Fork: names a shell takes as they are: letters, digits, `.` and `_`.
+@(private = "file")
+plain_names :: proc(names: []string) -> bool {
+	for name in names do for c in name {
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_') do return false
+	}
+	return true
 }
 
 @(private = "file")
