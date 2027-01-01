@@ -67,9 +67,6 @@ func serve(udid, helper, token string, log io.Writer) error {
 	p.env = map[string]any{
 		"SPEEDRUN_PORT": fmt.Sprint(phonePort), "SPEEDRUN_TOKEN": token, "SPEEDRUN_BUILD": h.sum[:16],
 		"SPEEDRUN_UDID": udid, "SPEEDRUN_MODEL": values.Value.ProductType,
-		// go-ios asks for a copy of the system log in the helper's output: XCTest writes about 100
-		// lines there for every look at the screen. The helper's own lines still come.
-		"OS_ACTIVITY_DT_MODE": "NO", "CFLOG_FORCE_STDERR": "YES",
 	}
 	p.startHelper()
 
