@@ -1072,10 +1072,16 @@ ios_hide_keyboard :: proc(r: ^Runner) -> Err {
 			break
 		}
 	} else {
-		swipe_points(r, w / 2, h / 2, w / 2, i32(f32(h) * 0.47), 50, nil) or_return
+		x, y, left, up := w / 2, h / 2, i32(f32(w) * 0.47), i32(f32(h) * 0.47)
+		if r.dev.iphone != nil { // Fork
+			_, frame := keyboard_frame(r) or_return
+			sx, sy := iphone_drag_start(r.h.nodes[:], w, h, frame[1] if frame[3] > frame[1] else h)
+			x, y, left, up = sx, sy, left + sx - x, up + sy - y
+		}
+		swipe_points(r, x, y, x, up, 50, nil) or_return
 		if !(keyboard_shown(r) or_return) do return nil
 		// swipe_points settled already.
-		swipe_points(r, w / 2, h / 2, i32(f32(w) * 0.47), h / 2, 50, nil) or_return
+		swipe_points(r, x, y, left, y, 50, nil) or_return
 	}
 	if keyboard_shown(r) or_return {
 		if r.debug {

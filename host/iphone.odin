@@ -494,3 +494,44 @@ iphone_answer_alert :: proc(r: ^Runner) -> (tapped: bool, ok: bool) {
 	}
 	return false, true
 }
+
+// ---- hiding the keyboard ----------------------------------------------------------------------------
+
+// Where hideKeyboard's short drags start: the point nearest the screen's center, above the keyboard,
+// that nothing to press is at. From the center itself, as on a simulator, a drag this short was a
+// press of what lay under it: it opened a meal's menu in a chat, and the keyboard stayed. The center
+// when no point is free.
+iphone_drag_start :: proc(nodes: []H_Node, w, h, keyboard_top: i32) -> (x, y: i32) {
+	CLEAR :: 8 // a control takes touches a little outside its frame
+	x, y = w / 2, h / 2
+	pressable :: proc(nodes: []H_Node, k: int, w, h: i32) -> bool {
+		n := nodes[k]
+		if n.right <= n.left || n.bottom <= n.top do return false
+		if i64(n.right - n.left) * i64(n.bottom - n.top) > i64(w) * i64(h) / 2 do return false // the screen's own containers
+		switch n.class {
+		case "StaticText", "Image", "Window", "Application", "ScrollView", "Table", "CollectionView", "ActivityIndicator": return false
+		case "Other", "Group": return n.desc != "" // React Native's buttons can read as these, named
+		}
+		return true
+	}
+	taken := make([dynamic]int, 0, len(nodes), context.temp_allocator)
+	for _, k in nodes do if pressable(nodes, k, w, h) do append(&taken, k)
+	step := max(min(w, h) / 40, 1)
+	best := max(i64)
+	for py := h / 10; py < min(h * 9 / 10, keyboard_top - CLEAR); py += step {
+		for px := w / 10; px < w * 9 / 10; px += step {
+			away := i64(px - w / 2) * i64(px - w / 2) + i64(py - h / 2) * i64(py - h / 2)
+			if away >= best do continue
+			free := true
+			for k in taken {
+				n := nodes[k]
+				if px >= n.left - CLEAR && px < n.right + CLEAR && py >= n.top - CLEAR && py < n.bottom + CLEAR {
+					free = false
+					break
+				}
+			}
+			if free do best, x, y = away, px, py
+		}
+	}
+	return
+}

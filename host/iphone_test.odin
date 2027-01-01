@@ -42,3 +42,19 @@ iphone_buttons :: proc(t: ^testing.T) {
 	testing.expect_value(t, iphone_prompt_button({"Ask App Not to Track", "Allow"}, "deny"), 0)
 	testing.expect_value(t, iphone_prompt_button({"Later"}, "allow"), -1)
 }
+
+@(test)
+iphone_free_spot :: proc(t: ^testing.T) {
+	box :: proc(class, desc: string, l, top, r, b: i32) -> H_Node {
+		n: H_Node
+		n.class, n.desc, n.left, n.top, n.right, n.bottom = class, desc, l, top, r, b
+		return n
+	}
+	x, y := iphone_drag_start({box("Application", "App", 0, 0, 400, 800), box("StaticText", "Hello", 100, 380, 300, 420)}, 400, 800, 500)
+	testing.expect_value(t, [2]i32{x, y}, [2]i32{200, 400}) // text is not pressed
+	x, y = iphone_drag_start({box("Application", "App", 0, 0, 400, 800), box("Other", "A meal, 300 kcal", 20, 350, 380, 450)}, 400, 800, 500)
+	testing.expect(t, y < 342 || y >= 458, "on the card")
+	testing.expect(t, y < 492, "on the keyboard")
+	x, y = iphone_drag_start({box("Button", "All of it", 0, 100, 400, 500)}, 400, 800, 500)
+	testing.expect(t, y < 92, "on the button")
+}
