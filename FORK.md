@@ -31,3 +31,8 @@ Changed files carry a `Fork:` comment where they differ.
   a CANCEL, when they left the list at an end, and a tap waits until half a second after the last
   drag. A list pulled past its end took the next tap for a touch that stops it, and it was lost.
 - `host/runner.odin`: on Android a card drawn under an element no longer counts as covering it.
+
+## Known limit
+
+- A list its app draws upside down (React Native's `inverted`) says its ends the other way round, so
+  `scrollUntilVisible` does not turn round at them.

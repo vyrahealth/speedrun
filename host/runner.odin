@@ -2548,7 +2548,9 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 							time.sleep(100 * time.Millisecond)
 							continue
 						}
-						could_go, end_since = false, {}
+						// At one end it can go the other way: could_go stays, so a page shorter than a
+						// drag is turned on at its other end too.
+						end_since = {}
 						ey = r.h_px - ey
 						dir = .Down if dir == .Up else .Up
 						note(r, "the list's end, and nothing found: going back over it")

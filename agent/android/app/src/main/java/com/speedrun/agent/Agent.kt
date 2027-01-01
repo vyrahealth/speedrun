@@ -1257,7 +1257,8 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
      * SCREEN, the innermost: one that is scrollable and offered to scroll in that read. Both: React
      * Native calls every ScrollView that is enabled scrollable, one whose content fits too, and
      * gives the scroll actions to any view with an increment and a decrement (a chart, a slider).
-     * A RecyclerView that scrolls sideways (a pager's) has one row of several columns.
+     * A RecyclerView that scrolls sideways (a pager's) has one row of several columns, a Compose
+     * LazyRow (foundation 1.7) one row of -1.
      */
     private fun listAt(x: Int, y: Int): AccessibilityNodeInfo? {
         val window = screenNodes.firstOrNull()?.windowId ?: return null
@@ -1269,7 +1270,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
             val c = n.className?.toString() ?: ""
             if (c.contains("Horizontal") || c.contains("ViewPager")) return@lastOrNull false
             val rows = n.collectionInfo
-            scrollEnds(n) != 0 && !(rows != null && rows.rowCount == 1 && rows.columnCount > 1)
+            scrollEnds(n) != 0 && !(rows != null && rows.rowCount == 1 && rows.columnCount != 1)
         }
     }
 
