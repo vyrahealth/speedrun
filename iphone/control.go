@@ -164,7 +164,8 @@ func (p *phone) do(q request) (a reply) {
 	case "clear":
 		// The app is removed with everything it kept, then installed again. The keychain stays: iOS
 		// keeps an app's entries through both.
-		delete(p.pids, q.Bundle)
+		// Ended first: an app iOS ends as it removes it takes 2 s longer to start the next time.
+		_ = p.terminate(q.Bundle)
 		a.Staged, err = p.staged.install(q.App, func() error { return uninstall(p.usb, q.Bundle) })
 	case "app":
 		a.ID, a.Flutter, err = readApp(q.App)
