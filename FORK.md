@@ -36,6 +36,9 @@ Changed files carry a `Fork:` comment where they differ.
   drag. A list pulled past its end took the next tap for a touch that stops it, and it was lost.
 - `host/runner.odin`: on Android a card drawn under an element no longer counts as covering it.
 
+- `host/js.odin`: a script's web call that found no address or no connection, so that nothing was
+  sent, is made again for up to 30 s. It used to fail the flow at once, and the flows after it.
+
 ### Real iPhones
 
 The original drives iOS simulators only. This fork also runs flows on an iPhone over USB, from Linux

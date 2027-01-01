@@ -13,6 +13,7 @@ import "core:os"
 import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
+import "core:time"
 
 // build.sh compiles it.
 when ODIN_OS == .Linux {
@@ -132,6 +133,8 @@ js_log :: proc "c" (user: rawptr, msg: [^]u8, n: c.size_t) {
 
 // ---- http, through curl -----------------------------------------------------------------
 
+HTTP_REACH_MS :: 30_000 // Fork: how long a server that cannot be reached is tried again
+
 @(private = "file")
 Http_Part :: struct {
 	name, value, file: string,
@@ -233,6 +236,15 @@ http_request :: proc(r: ^Runner, text: string) -> (reply: Http_Reply) {
 	append(&cmd, "--url", req.url)
 
 	state, stdout, stderr, err := os.process_exec({command = cmd[:]}, context.temp_allocator)
+	// Fork: no address for the name, or no connection (curl's 6 and 7), and no answer before that:
+	// nothing was sent, so it is asked again, for HTTP_REACH_MS. A network gone for some seconds took
+	// eight flows of a suite with it in one second.
+	start := time.tick_now()
+	for err == nil && state.exited && (state.exit_code == 6 || state.exit_code == 7) && time.tick_since(start) < HTTP_REACH_MS * time.Millisecond {
+		if got, serr := os.stat(headers_out, context.temp_allocator); serr == nil && got.size > 0 do break
+		time.sleep(time.Second)
+		state, stdout, stderr, err = os.process_exec({command = cmd[:]}, context.temp_allocator)
+	}
 	if err != nil do return {error = "http requests need curl on PATH"}
 	if !state.exited || state.exit_code != 0 {
 		msg := strings.trim_space(string(stderr))
