@@ -1191,21 +1191,9 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 				el = find_element(r, d.sel, c.optional, -1) or_return
 			}
 		}
-		// Fork: Android: the element holds still (at_rest), and the spot was not just tapped.
-		el = at_rest(r, d.sel, el, c.optional) or_return
-		if d.point == "" do for _ in 0 ..< 2 {
-			reads := r.reads
-			el, x, y = uncovered_point(r, d.sel, el, c.optional) or_return
-			// It dragged the element clear, or hid the keyboard: at rest again?
-			if r.dev.platform != .Android || r.reads == reads do break
-			rest_after_drag(r)
-			reads = r.reads
-			was := node_center(r.h.nodes[el])
-			el = at_rest(r, d.sel, el, c.optional) or_return
-			if r.reads == reads do break
-			now := node_center(r.h.nodes[el])
-			x, y = x + now.x - was.x, y + now.y - was.y
-		}
+		// Fork: Android: the element holds still (aim), and the spot was not just tapped; after that
+		// wait, all of it again: the screen can have changed (a keyboard come up over the element).
+		el, x, y = aim(r, c, d, el) or_return
 		if r.dev.platform == .Android {
 			sx, sy := x, y
 			if d.point != "" {
@@ -1213,12 +1201,9 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 				if px, py, ok := relative_point(p, r.h.nodes[el]); ok do sx, sy = px, py
 			}
 			if same_spot_wait(r, sx, sy) {
-				was := node_center(r.h.nodes[el])
 				if !read_screen(r) do return AGENT_LOST
 				el = find_element(r, d.sel, c.optional, -1) or_return
-				el = at_rest(r, d.sel, el, c.optional) or_return
-				now := node_center(r.h.nodes[el])
-				x, y = x + now.x - was.x, y + now.y - was.y
+				el, x, y = aim(r, c, d, el) or_return
 			}
 		}
 		off_keyboard = r.dev.platform == .Android && d.point == "" && !r.keyboard_redo && !in_keyboard(r, el) &&
@@ -1451,6 +1436,28 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 	return nil
 }
 
+// Fork: element `el` at rest (at_rest), and where to tap it (uncovered_point; not for a tap at a
+// point of it, which tap works out).
+@(private = "file")
+aim :: proc(r: ^Runner, c: ^Cmd, d: Tap, el: int) -> (idx: int, x, y: i32, err: Err) {
+	idx = at_rest(r, d.sel, el, c.optional) or_return
+	if d.point != "" do return
+	for _ in 0 ..< 2 {
+		reads := r.reads
+		idx, x, y = uncovered_point(r, d.sel, idx, c.optional) or_return
+		// It dragged the element clear, or hid the keyboard: at rest again?
+		if r.dev.platform != .Android || r.reads == reads do break
+		rest_after_drag(r)
+		reads = r.reads
+		was := node_center(r.h.nodes[idx])
+		idx = at_rest(r, d.sel, idx, c.optional) or_return
+		if r.reads == reads do break
+		now := node_center(r.h.nodes[idx])
+		x, y = x + now.x - was.x, y + now.y - was.y
+	}
+	return
+}
+
 @(private = "file")
 node_center :: proc(n: H_Node) -> [2]i32 {
 	return {n.left + (n.right - n.left) / 2, n.top + (n.bottom - n.top) / 2}
@@ -1520,23 +1527,26 @@ at_rest :: proc(r: ^Runner, sel: ^Selector, el: int, optional: bool) -> (idx: in
 	return
 }
 
-// Fork: a drag that does not fling, and when it ended (rest_after_drag).
+// Fork: a drag that does not fling, and when it ended (rest_after_drag). end: Action_Result.drag_end.
 @(private = "file")
-drag_over :: proc(r: ^Runner, x1, y1, x2, y2: i32, cancel: bool) -> Err {
+drag_over :: proc(r: ^Runner, x1, y1, x2, y2: i32, cancel: bool) -> (end: u8, err: Err) {
 	res, ok := op_swipe(r.c, x1, y1, x2, y2, SCROLL_DRAG_MS, cancel = cancel)
-	if !ok do return AGENT_LOST
+	if !ok do return 0, AGENT_LOST
 	r.drag_ended = time.tick_now()
 	switch res.drag_end {
 	case 1: if cancel do note(r, "the drag left the list at its end: lifted")
 	case 3: note(r, "no list scrolls there: the drag cancelled")
 	}
-	return nil
+	return res.drag_end, nil
 }
 
 // Fork: Android: how long after a drag a tap waits. A list pulled past its end stretches (Android
 // 12 on) and comes back after the lift; a touch meanwhile is taken to stop it, and a tap did
 // nothing: 0.2 s after the lift 3 taps of 3 lost, from 0.35 s on none of 7 (Android 15).
 DRAG_REST_MS :: 500
+
+// Fork: Android: how long scrollUntilVisible waits at a list's end for more to load.
+END_WAIT_MS :: 1500
 
 @(private = "file")
 rest_after_drag :: proc(r: ^Runner) {
@@ -1977,7 +1987,7 @@ uncovered_point :: proc(r: ^Runner, sel: ^Selector, el: int, optional: bool) -> 
 		}
 		note(r, "%s covered by %s: drag %d,%d -> %d,%d", n.class, c.class, cx, cy, tx, ty)
 		frame := [4]i32{n.left, n.top, n.right, n.bottom}
-		drag_over(r, cx, cy, tx, ty, vertical) or_return
+		_ = drag_over(r, cx, cy, tx, ty, vertical) or_return
 		// Android injects the drag at once, stamped as if it had just ended (see scroll_until).
 		if r.dev.platform == .Android do time.sleep(time.Duration(SCROLL_DRAG_MS + 60 + 20) * time.Millisecond)
 		settle(r, no_change_ms = 500) or_return
@@ -2444,7 +2454,11 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 	// covers after two is no cover: views a list shows through (a closed side drawer that
 	// accessibility still places on screen), and covers stop counting for this scroll.
 	clears := 0
-	ends: u8 // Fork: Android: where the list could still go before the last drag (op_ends)
+	// Fork: Android: the list could go on the way this scroll heads, and since when it is at that
+	// end (below); how the last drag ended (drag_over).
+	could_go: bool
+	end_since: time.Tick
+	last_end: u8
 	seen: bool // the last read showed the element partly, at seen_frame
 	seen_frame: [4]i32
 	for {
@@ -2515,21 +2529,33 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 				// and nothing scrolled (issue #25).
 				if still && !sideways do cy, placed = r.h_px / 2, false
 				if !sideways && !placed do cy, placed = drag_start(r, cx, cy, dir)
-				// Fork: Android, up and down: a drag that took the list to its end, and the
-				// element nowhere: go back over the list the other way, and so on until the
-				// timeout. A card that came in above, its data late, was passed before it was
-				// there, and every drag after pulled at the end of the list until the scroll
-				// failed. Only on arriving at an end: a list at its end from the start, or that
-				// cannot scroll (yet), is not pulled the other way (a sheet would close, a page
-				// refresh).
-				if r.dev.platform == .Android && !sideways {
-					now, ok := op_ends(r.c, cx, cy)
+				// Fork: Android, up and down: this scroll took the list to the end it heads to,
+				// and the element is nowhere: wait there END_WAIT_MS for more to load, then go
+				// back over the list the other way, and so on until the timeout. A card that came
+				// in above, its data late, was passed before it was there, and every drag after
+				// pulled at the end of the list until the scroll failed. Not for a list at its end
+				// from the start, or that cannot scroll (yet). And an end is pulled at once: a
+				// second pull shows nothing more, and at the top each one can refresh the page;
+				// the next drag waits for the screen to change.
+				if r.dev.platform == .Android && !sideways && el < 0 {
+					ends, ok := op_ends(r.c, cx, cy)
 					if !ok do return AGENT_LOST
-					if el < 0 && ends != 0 && now != ends && (now == 1 || now == 2) {
+					if ends & (2 if ey < cy else 1) != 0 {
+						could_go, end_since = true, {}
+					} else if could_go && ends != 0 {
+						if end_since == {} do end_since = time.tick_now()
+						if time.tick_since(end_since) < END_WAIT_MS * time.Millisecond {
+							time.sleep(100 * time.Millisecond)
+							continue
+						}
+						could_go, end_since = false, {}
 						ey = r.h_px - ey
+						dir = .Down if dir == .Up else .Up
 						note(r, "the list's end, and nothing found: going back over it")
+					} else if still && last_end == 1 {
+						time.sleep(100 * time.Millisecond)
+						continue
 					}
-					ends = now
 				}
 				// Shown under something drawn over it (a sticky footer or header), which would
 				// take a tap: drag it just clear.
@@ -2543,7 +2569,7 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 				swiped, swiped_from, _ = time.tick_now(), watched(r, cx, cy, !sideways)
 				last_sig = swiped_from
 				note(r, "drag %d,%d -> %d,%d", cx, cy, tx, ty)
-				drag_over(r, cx, cy, tx, ty, !sideways) or_return
+				last_end = drag_over(r, cx, cy, tx, ty, !sideways) or_return
 				continue
 			}
 			// The element was on screen before the drag too (centering it, clearing a cover):
@@ -2569,7 +2595,10 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 		if found {
 			n := r.h.nodes[el]
 			vis := visible_share(n, r.w, r.h_px)
-			if d.center && vis > 0.1 && retry_center <= 4 {
+			// Fork: Android: the last drag pulled at the list's end and moved nothing: no closer
+			// to the center than this.
+			stuck := r.dev.platform == .Android && last_end == 1 && r.h.hash == swiped_from
+			if d.center && vis > 0.1 && retry_center <= 4 && !stuck {
 				if near_center(n, dir, r.w, r.h_px) do return nil
 				retry_center += 1
 				// Just as far as brings it to the screen's center, at most a stride (a whole
@@ -2596,8 +2625,9 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 			}
 		}
 		if r.dev.platform == .Android && !sideways {
-			ok: bool
-			if ends, ok = op_ends(r.c, cx, cy); !ok do return AGENT_LOST
+			ends, ok := op_ends(r.c, cx, cy)
+			if !ok do return AGENT_LOST
+			if ends & (2 if ey < cy else 1) != 0 do could_go = true
 		}
 		swiped, swiped_from, _ = time.tick_now(), watched(r, cx, cy, !sideways)
 		last_sig = swiped_from
@@ -2605,7 +2635,7 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 		// Android: an up or down drag ends with a CANCEL (a starved emulator flung a long list
 		// past its row on the lift; Fork: but for a list the drag left at an end, the agent's drag); a
 		// sideways one lifts, for a paging list to snap.
-		drag_over(r, cx, cy, tx, ty, !sideways) or_return
+		last_end = drag_over(r, cx, cy, tx, ty, !sideways) or_return
 		moving = true
 		if time.tick_now()._nsec >= end do break
 	}

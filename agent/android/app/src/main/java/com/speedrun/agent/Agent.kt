@@ -1140,6 +1140,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
     private fun drag(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Int, fling: Boolean, cancel: Boolean) {
         val duration = durationMs.coerceIn(0, 10_000)
         val list = if (cancel) listAt(x1.toInt(), y1.toInt()) else null
+        val before = if (list != null && list.refresh()) scrollEnds(list) else 0
         val hold = if (fling) 0 else SWIPE_HOLD_MS
         val dx = x2 - x1
         val dy = y2 - y1
@@ -1235,12 +1236,14 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
         // so to the app: the next touch, seconds later, was taken to stop it, and the tap did
         // nothing. With `input motionevent` alone, a React Native list, Android 15: after a CANCEL
         // at the list's end 10 taps of 10 lost, 0.2 to 5 s on; after a lift none from 0.35 s on.
-        // So a drag that left its list at an end lifts: it can fling no further that way. Anywhere
-        // else it ends with the CANCEL, which lost no tap there (4 of 4): lifted there too, a drag
-        // of 900 px threw a busy page 2900 px to its end. And where nothing scrolls, a short
-        // drag's lift pressed what was under the finger.
+        // So a drag lifts when it brought its list to an end, or pulled at the end it heads to: the
+        // list can fling no further that way. Anywhere else it ends with the CANCEL, which lost no
+        // tap there (4 of 4): lifted there too, a drag of 900 px threw a busy page 2900 px to its
+        // end. That goes for a list at its other end, not moved by the drag: the page around it
+        // took that. And where nothing scrolls, a short drag's lift pressed what was under the finger.
         val ends = if (list != null && list.refresh()) scrollEnds(list) else 0
-        val lift = !cancel || ends == 1 || ends == 2
+        val headed = if (dy < 0) 1 else 2 // where a list can still go at the end the drag heads to
+        val lift = !cancel || ((ends == 1 || ends == 2) && (ends == headed || ends != before))
         // CANCEL: scroll views fling only on a lift (ScrollView, RecyclerView, Compose and
         // Flutter end a cancelled drag where it is). The still pointer alone did not do it on
         // a starved emulator (CI): a React Native list sometimes flung 100+ rows in one drag.
@@ -1254,7 +1257,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
      * SCREEN, the innermost: one that is scrollable and offered to scroll in that read. Both: React
      * Native calls every ScrollView that is enabled scrollable, one whose content fits too, and
      * gives the scroll actions to any view with an increment and a decrement (a chart, a slider).
-     * A RecyclerView that scrolls sideways (a pager's) has one row.
+     * A RecyclerView that scrolls sideways (a pager's) has one row of several columns.
      */
     private fun listAt(x: Int, y: Int): AccessibilityNodeInfo? {
         val window = screenNodes.firstOrNull()?.windowId ?: return null
@@ -1265,7 +1268,8 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
             if (!r.contains(x, y)) return@lastOrNull false
             val c = n.className?.toString() ?: ""
             if (c.contains("Horizontal") || c.contains("ViewPager")) return@lastOrNull false
-            scrollEnds(n) != 0 && (n.collectionInfo?.rowCount ?: 0) != 1
+            val rows = n.collectionInfo
+            scrollEnds(n) != 0 && !(rows != null && rows.rowCount == 1 && rows.columnCount > 1)
         }
     }
 
