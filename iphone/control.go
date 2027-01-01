@@ -50,6 +50,12 @@ func serve(udid, helper, token string, log io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if udid == "" {
+		return errors.New("name the iPhone with --udid")
+	}
+	if err := onlyRun(udid); err != nil {
+		return err
+	}
 	p, err := connect(udid, log)
 	if err != nil {
 		return err
@@ -70,7 +76,7 @@ func serve(udid, helper, token string, log io.Writer) error {
 	}
 	p.startHelper()
 
-	agent, err := carry(p.usb, phonePort)
+	agent, err := p.carry(phonePort)
 	if err != nil {
 		return err
 	}
@@ -171,7 +177,9 @@ func (p *phone) do(q request) (a reply) {
 		a.Ended = p.helperEnded()
 	case "restart":
 		p.stopHelper()
-		p.startHelper()
+		if err = p.open(); err == nil {
+			p.startHelper()
+		}
 	default:
 		err = fmt.Errorf("unknown command %q", q.Op)
 	}

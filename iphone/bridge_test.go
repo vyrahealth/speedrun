@@ -98,3 +98,16 @@ func TestRequests(t *testing.T) {
 		t.Fatal("an unknown command passed")
 	}
 }
+
+func TestOnlyRun(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if err := onlyRun("one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := onlyRun("two"); err != nil {
+		t.Fatalf("another phone: %v", err)
+	}
+	if err := onlyRun("two"); err == nil || !strings.Contains(err.Error(), "another speedrun run") {
+		t.Fatalf("a second run on one phone: %v", err)
+	}
+}

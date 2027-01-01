@@ -128,11 +128,10 @@ func readApp(file string) (id string, flutter bool, err error) {
 // of its own, so the folder a file was last installed in tells.
 func putHelper(device ios.DeviceEntry, h helperFile) (fresh bool, err error) {
 	type record struct{ Sum, Path string }
-	dir, err := os.UserHomeDir()
+	dir, err := stateDir()
 	if err != nil {
 		return false, err
 	}
-	dir = filepath.Join(dir, ".speedrun", "agents")
 	file := filepath.Join(dir, "iphone-"+device.Properties.SerialNumber+".json")
 	app, err := installed(device, h.bundle)
 	if err != nil {
@@ -159,10 +158,18 @@ func putHelper(device ios.DeviceEntry, h helperFile) (fresh bool, err error) {
 		return false, fmt.Errorf("the helper was installed and is not on the phone: %v", err)
 	}
 	b, _ := json.Marshal(record{h.sum, app.Path()})
-	if err := os.MkdirAll(dir, 0o700); err == nil {
-		_ = os.WriteFile(file, b, 0o600)
-	}
+	_ = os.WriteFile(file, b, 0o600)
 	return true, nil
+}
+
+// stateDir is where speedrun keeps its agents' files, the user's alone.
+func stateDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(home, ".speedrun", "agents")
+	return dir, os.MkdirAll(dir, 0o700)
 }
 
 // ---- apps on the phone ------------------------------------------------------------------------

@@ -2,14 +2,16 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/danielpaulus/go-ios/ios"
@@ -25,6 +27,8 @@ const phonePort = 7778
 
 // phone is one iPhone for the time of a run.
 type phone struct {
+	udid   string
+	number atomic.Int64    // its number on USB now, for the port carried to it
 	usb    ios.DeviceEntry // services over USB (install, files)
 	remote ios.DeviceEntry // services behind the developer tunnel (tests, processes)
 	tun    tunnel.Tunnel
@@ -43,9 +47,6 @@ type phone struct {
 
 // connect opens the phone's developer tunnel, in this process and without root.
 func connect(udid string, log io.Writer) (*phone, error) {
-	if udid == "" {
-		return nil, errors.New("name the iPhone with --udid")
-	}
 	device, err := ios.GetDevice(udid)
 	if err != nil {
 		return nil, fmt.Errorf("iPhone %s is not on USB: %w", udid, err)
@@ -57,32 +58,87 @@ func connect(udid string, log io.Writer) (*phone, error) {
 	if version.Major() < 17 || (version.Major() == 17 && version.Minor() < 4) {
 		return nil, fmt.Errorf("iPhone %s has iOS %s: 17.4 or later is needed", udid, version)
 	}
+	p := &phone{udid: udid, log: log, pids: map[string]uint64{}}
+	return p, p.open()
+}
+
+// open opens the developer tunnel: at the start, and again for a helper that was lost, as a phone
+// that was off the cable for a moment has lost its tunnel too.
+func (p *phone) open() error {
+	p.shut()
+	device, err := ios.GetDevice(p.udid) // a phone plugged in again has another number on USB
+	if err != nil {
+		return fmt.Errorf("iPhone %s is not on USB: %w", p.udid, err)
+	}
 	port, err := freePort()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	tun, err := tunnel.ConnectUserSpaceTunnelLockdown(device, port)
 	if err != nil {
-		return nil, fmt.Errorf("cannot open the developer tunnel to iPhone %s (is Developer Mode on?): %w", udid, err)
+		return fmt.Errorf("cannot open the developer tunnel to iPhone %s (is Developer Mode on?): %w", p.udid, err)
 	}
-	p := &phone{usb: device, tun: tun, log: log, pids: map[string]uint64{}}
 	remote := device
 	remote.UserspaceTUN, remote.UserspaceTUNHost, remote.UserspaceTUNPort = true, "127.0.0.1", port
 	rsd, err := ios.NewWithAddrPortDevice(tun.Address, tun.RsdPort, remote)
 	if err != nil {
 		_ = tun.Close()
-		return nil, fmt.Errorf("the developer tunnel to iPhone %s does not answer: %w", udid, err)
+		return fmt.Errorf("the developer tunnel to iPhone %s does not answer: %w", p.udid, err)
 	}
 	services, err := rsd.Handshake()
 	_ = rsd.Close()
 	if err != nil {
 		_ = tun.Close()
-		return nil, fmt.Errorf("the developer tunnel to iPhone %s lists no services: %w", udid, err)
+		return fmt.Errorf("the developer tunnel to iPhone %s lists no services: %w", p.udid, err)
 	}
 	remote.Address, remote.Rsd = tun.Address, services
-	p.remote = remote
-	return p, nil
+	p.tun, p.remote = tun, remote
+	p.number.Store(int64(device.DeviceID))
+	p.usb = device
+	if p.staged != nil {
+		p.staged.device = device
+	}
+	return nil
 }
+
+// shut closes the tunnel and what goes through it.
+func (p *phone) shut() {
+	if p.where != nil {
+		_ = p.where.StopSimulateLocation()
+		p.where.Close()
+		p.where = nil
+	}
+	if p.apps != nil {
+		_ = p.apps.Close()
+		p.apps = nil
+	}
+	if p.tun.Address != "" {
+		_ = p.tun.Close()
+		p.tun = tunnel.Tunnel{}
+	}
+}
+
+// onlyRun makes this the one run on the phone: another's helper would end this one's. The lock goes
+// with the process, however it ends.
+func onlyRun(udid string) error {
+	dir, err := stateDir()
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "iphone-"+udid+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	// Kept open, and so locked, until the process ends.
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("another speedrun run is using iPhone %s", udid)
+	}
+	held = append(held, f)
+	return nil
+}
+
+var held []*os.File
 
 func freePort() (int, error) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -243,20 +299,11 @@ func (p *phone) setLocation(lat, lon float64) error {
 
 // close leaves the phone as it was: no helper running, no place made up, no copy of the app waiting.
 func (p *phone) close() {
-	if p.where != nil {
-		_ = p.where.StopSimulateLocation()
-		p.where.Close()
-	}
 	p.stopHelper()
 	if p.staged != nil {
 		p.staged.release()
 	}
-	if p.apps != nil {
-		_ = p.apps.Close()
-	}
-	if p.tun.Address != "" {
-		_ = p.tun.Close()
-	}
+	p.shut()
 }
 
 // explain adds what to do about the errors a new phone or a new computer meets first.
@@ -276,7 +323,7 @@ func explain(err error) error {
 
 // carry takes connections on a local port to the phone's port, over USB. Only this machine's own
 // programs reach it, and the helper asks each for the run's token.
-func carry(device ios.DeviceEntry, port uint16) (net.Listener, error) {
+func (p *phone) carry(port uint16) (net.Listener, error) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -291,7 +338,7 @@ func carry(device ios.DeviceEntry, port uint16) (net.Listener, error) {
 				_ = t.SetNoDelay(true)
 			}
 			go func() {
-				if err := forward.StartNewProxyConnection(context.Background(), c, device.DeviceID, port); err != nil {
+				if err := forward.StartNewProxyConnection(context.Background(), c, int(p.number.Load()), port); err != nil {
 					golog.Debug("no connection to the helper yet", "error", err)
 				}
 			}()
