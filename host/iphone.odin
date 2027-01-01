@@ -1,0 +1,494 @@
+// Fork: real iPhones. A simulator is driven with `xcrun simctl` and by editing its files; a phone
+// has neither. What they do is done here by the bridge (iphone/, a program of its own built on
+// go-ios): it opens the phone's developer tunnel, installs and starts the agent, carries its port
+// over USB, and launches, stops and reinstalls apps. It runs on Linux and macOS, so flows need no
+// Mac. The agent is the simulators' (agent/ios), signed once on a Mac for the user's own team
+// (agent/ios/build-iphone.sh).
+// What a phone cannot do is said, never left out quietly: iphone_cannot.
+package speedrun
+
+import "base:runtime"
+import "core:encoding/endian"
+import "core:encoding/json"
+import "core:fmt"
+import "core:net"
+import "core:os"
+import "core:path/filepath"
+import "core:strings"
+import "core:time"
+
+IPHONE_BRIDGE :: "speedrun-iphone" // next to this program, else on PATH; SPEEDRUN_IPHONE_BRIDGE names another
+IPHONE_START_TIMEOUT :: 4 * time.Minute // the helper's first install included
+IPHONE_ANSWER_TIMEOUT :: 60 * time.Second // the helper, once started
+IPHONE_STOP_TIMEOUT :: 20 * time.Second
+
+// --iphone-helper / SPEEDRUN_IPHONE_HELPER: the agent's file, signed for a team.
+iphone_helper: string
+// --app-file / SPEEDRUN_APP_FILE: the app under test, for clearState (its .ipa or .app).
+iphone_app_file: string
+
+Iphone :: struct {
+	bridge:   os.Process,
+	running:  bool,
+	lifeline: ^os.File, // the bridge's stdin: it ends when this closes, so with this process, however that ends
+	control:  Conn, // commands (iphone/control.go)
+	log:      string, // the bridge's and the agent's log
+	app_id:   string, // iphone_app_file's
+	flutter:  bool, // and whether it is a Flutter app
+	app_read: bool,
+	cannot:   map[string]int, // what the phone could not do, and how often (on the heap)
+}
+
+@(private = "file")
+Iphone_Request :: struct {
+	op:     string `json:"op"`,
+	bundle: string `json:"bundle,omitempty"`,
+	args:   []string `json:"args,omitempty"`,
+	env:    map[string]string `json:"env,omitempty"`,
+	kill:   bool `json:"kill,omitempty"`,
+	app:    string `json:"app,omitempty"`,
+	lat:    f64 `json:"lat,omitempty"`,
+	lon:    f64 `json:"lon,omitempty"`,
+}
+
+@(private = "file")
+Iphone_Reply :: struct {
+	error:   string,
+	staged:  bool,
+	ended:   bool,
+	id:      string,
+	flutter: bool,
+	found:   bool,
+}
+
+// ---- finding one --------------------------------------------------------------------------------
+
+// A real device's id, by its shape: 8 hex digits, a dash and 16 more, or 40 of an older one. A
+// simulator's is a UUID.
+iphone_id :: proc(s: string) -> bool {
+	dash := len(s) == 25
+	if !dash && len(s) != 40 do return false
+	for c, i in transmute([]u8)s {
+		if dash && i == 8 {
+			if c != '-' do return false
+			continue
+		}
+		switch c {
+		case '0' ..= '9', 'a' ..= 'f', 'A' ..= 'F':
+		case: return false
+		}
+	}
+	return true
+}
+
+// The iPhones on USB (temp allocator). None when the bridge is not there: err says so.
+iphones :: proc() -> (found: []Simulator, err: string) {
+	bridge := iphone_bridge() or_return
+	state, out, stderr, perr := os.process_exec({command = {bridge, "list"}}, context.temp_allocator)
+	if perr != nil do return nil, fmt.tprintf("could not run %s: %v", bridge, perr)
+	if !state.exited || state.exit_code != 0 do return nil, strings.trim_space(string(stderr))
+	list := make([dynamic]Simulator, context.temp_allocator)
+	for line in strings.split_lines(string(out), context.temp_allocator) {
+		f := strings.split(line, "\t", context.temp_allocator)
+		if len(f) < 4 do continue
+		append(&list, Simulator{udid = f[0], name = simulator_description(f[1], fmt.tprintf("iOS %s", f[2]) if f[2] != "" else "", f[0])})
+	}
+	return list[:], ""
+}
+
+@(private = "file")
+iphone_bridge :: proc() -> (path, err: string) {
+	if p := os.get_env("SPEEDRUN_IPHONE_BRIDGE", context.temp_allocator); p != "" do return p, ""
+	if exe, e := os.get_executable_path(context.temp_allocator); e == nil {
+		p := fmt.tprintf("%s/%s", filepath.dir(exe), IPHONE_BRIDGE)
+		if os.exists(p) do return p, ""
+	}
+	for dir in strings.split(os.get_env("PATH", context.temp_allocator), ":", context.temp_allocator) {
+		p := fmt.tprintf("%s/%s", dir, IPHONE_BRIDGE)
+		if dir != "" && os.exists(p) do return p, ""
+	}
+	return "", fmt.tprintf("A real iPhone needs %s next to speedrun (build.sh makes it with Go installed).", IPHONE_BRIDGE)
+}
+
+// The one to use: `device`, or the only one on USB.
+iphone_select :: proc(d: ^Device, device: string) -> string {
+	list, err := iphones()
+	if err != "" do return err
+	pick := -1
+	for p, i in list do if p.udid == device || (device == "" && len(list) == 1) do pick = i
+	if pick < 0 {
+		if device != "" do return fmt.tprintf("iPhone %s is not on USB (%s list).", device, IPHONE_BRIDGE)
+		if len(list) == 0 do return "No booted iOS simulator and no iPhone on USB."
+		names := make([dynamic]string, context.temp_allocator)
+		for p in list do append(&names, p.name)
+		return fmt.tprintf("Several iPhones are on USB: pick one with --device <id>:\n  %s", strings.join(names[:], "\n  ", context.temp_allocator))
+	}
+	d.platform = .IOS
+	d.udid, d.name = strings.clone(list[pick].udid), strings.clone(list[pick].name)
+	d.iphone = new(Iphone, runtime.heap_allocator())
+	iphone_chosen = true
+	return ""
+}
+
+// This run drives a real iPhone (animations_for: apps keep their own animation speed there).
+iphone_chosen: bool
+
+// ---- starting and stopping -----------------------------------------------------------------------
+
+iphone_start :: proc(d: ^Device) -> string {
+	p := d.iphone
+	bridge, berr := iphone_bridge()
+	if berr != "" do return berr
+	if iphone_helper == "" do iphone_helper = strings.clone(os.get_env("SPEEDRUN_IPHONE_HELPER", context.temp_allocator))
+	if iphone_app_file == "" do iphone_app_file = strings.clone(os.get_env("SPEEDRUN_APP_FILE", context.temp_allocator))
+	for file in ([]string{iphone_helper, iphone_app_file}) do if file != "" && !os.exists(file) do return fmt.tprintf("%s does not exist.", file)
+
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	p.log = fmt.aprintf("%s/speedrun-iphone-%s.log", strings.trim_right(tmp, "/"), d.udid)
+	if info, serr := os.stat(p.log, context.temp_allocator); serr == nil && info.size > 0 do _ = os.rename(p.log, iphone_prev_log(d))
+	// Its one line of output goes to a file, polled, so that a start that hangs cannot block the run.
+	out, oerr := os.create_temp_file("", "speedrun-iphone-*.json")
+	if oerr != nil do return fmt.tprintf("could not create a temp file: %v", oerr)
+	out_path := strings.clone(os.name(out), context.temp_allocator)
+	defer {
+		os.close(out)
+		os.remove(out_path)
+	}
+	their_end, our_end, pipe_err := os.pipe()
+	if pipe_err != nil do return fmt.tprintf("could not create a pipe: %v", pipe_err)
+
+	token := new_agent_token(0)
+	environ, _ := os.environ(context.temp_allocator)
+	env := make([dynamic]string, 0, len(environ) + 1, context.temp_allocator)
+	append(&env, ..environ)
+	append(&env, fmt.tprintf("SPEEDRUN_TOKEN=%s", token))
+	args := make([dynamic]string, context.temp_allocator)
+	append(&args, bridge, "serve", "--udid", d.udid, "--log", p.log)
+	if iphone_helper != "" do append(&args, "--helper", iphone_helper)
+	proc_, perr := os.process_start({command = args[:], env = env[:], stdin = their_end, stdout = out})
+	os.close(their_end)
+	if perr != nil {
+		os.close(our_end)
+		return fmt.tprintf("could not run %s: %v", bridge, perr)
+	}
+	p.bridge, p.running, p.lifeline = proc_, true, our_end
+
+	Ready :: struct {
+		agent, control: int,
+		name, error:    string,
+	}
+	ready: Ready
+	start := time.tick_now()
+	for {
+		data, _ := os.read_entire_file(out_path, context.temp_allocator)
+		if line := strings.trim_space(string(data)); strings.has_suffix(string(data), "\n") && json.unmarshal(transmute([]u8)line, &ready, allocator = context.temp_allocator) == nil do break
+		if state, werr := os.process_wait(p.bridge, 0); werr == nil && state.exited {
+			p.running = false
+			return fmt.tprintf("%s stopped. The end of its log (%s):\n%s", IPHONE_BRIDGE, p.log, indent(iphone_log_end(p.log)))
+		}
+		if time.tick_since(start) > IPHONE_START_TIMEOUT {
+			iphone_stop(d)
+			return fmt.tprintf("The iPhone was not ready within %v. The end of the log (%s):\n%s", IPHONE_START_TIMEOUT, p.log, indent(iphone_log_end(p.log)))
+		}
+		time.sleep(20 * time.Millisecond)
+	}
+	if ready.error != "" {
+		iphone_stop(d)
+		return strings.clone(ready.error, context.temp_allocator)
+	}
+	d.port = ready.agent
+	d.name = strings.clone(ready.name)
+	agent_tokens[ready.agent], agent_tokens[ready.control] = token, token
+	sock, ok := agent_dial(ready.control)
+	if !ok {
+		iphone_stop(d)
+		return fmt.tprintf("could not reach %s.", IPHONE_BRIDGE)
+	}
+	p.control = Conn{sock = sock}
+	if e := iphone_wait_agent(d); e != "" {
+		iphone_stop(d)
+		return e
+	}
+	// The first clearState finds a copy of the app on the phone.
+	if iphone_app_file != "" {
+		if _, e := iphone_ask(d, {op = "ready", app = iphone_app_file}); e != "" do fmt.eprintln(e)
+	}
+	return ""
+}
+
+// Until the agent on the phone answers.
+@(private = "file")
+iphone_wait_agent :: proc(d: ^Device) -> string {
+	start := time.tick_now()
+	for time.tick_since(start) < IPHONE_ANSWER_TIMEOUT {
+		if answers_ping(d.port, AGENT_PING_TIMEOUT) do return ""
+		if r, e := iphone_ask(d, {op = "helper"}); e != "" || r.ended do break
+		time.sleep(50 * time.Millisecond)
+	}
+	return fmt.tprintf("The agent did not start on the iPhone. The end of the log (%s):\n%s", d.iphone.log, indent(iphone_log_end(d.iphone.log)))
+}
+
+@(private = "file")
+iphone_log_end :: proc(path: string) -> string {
+	data, _ := os.read_entire_file(path, context.temp_allocator)
+	return tail(string(data), 15)
+}
+
+iphone_prev_log :: proc(d: ^Device) -> string {
+	return fmt.tprintf("%s.prev", d.iphone.log)
+}
+
+// device_restart's: the agent crashed or was killed; the bridge starts it again.
+iphone_restart :: proc(d: ^Device) -> string {
+	if _, e := iphone_ask(d, {op = "restart"}); e != "" do return e
+	return iphone_wait_agent(d)
+}
+
+// Ends the bridge, which stops the agent and takes what it put on the phone away but for the agent's
+// app. Safe to call twice, and from the signal handler: it frees nothing.
+iphone_stop :: proc(d: ^Device) {
+	p := d.iphone
+	if p.control.sock != 0 {
+		net.close(p.control.sock)
+		p.control.sock = 0
+	}
+	if p.lifeline != nil {
+		os.close(p.lifeline)
+		p.lifeline = nil
+	}
+	if !p.running do return
+	p.running = false
+	if _, err := os.process_wait(p.bridge, IPHONE_STOP_TIMEOUT); err != nil {
+		_ = os.process_kill(p.bridge)
+		_, _ = os.process_wait(p.bridge)
+	}
+}
+
+// ---- asking the bridge --------------------------------------------------------------------------
+
+@(private = "file")
+iphone_ask :: proc(d: ^Device, q: Iphone_Request) -> (a: Iphone_Reply, err: string) {
+	LOST :: "speedrun's bridge to the iPhone is gone (is the cable in?)"
+	p := d.iphone
+	data, merr := json.marshal(q, {}, context.temp_allocator)
+	if merr != nil do return {}, fmt.tprintf("%v", merr)
+	head: [4]byte
+	_ = endian.put_u32(head[:], .Big, u32(len(data)))
+	c := &p.control
+	if !send_all(c.sock, head[:]) || !send_all(c.sock, data) || !recv_all(c.sock, head[:]) do return {}, LOST
+	n, _ := endian.get_u32(head[:], .Big)
+	resize(&c.buf, int(n))
+	if !recv_all(c.sock, c.buf[:]) do return {}, LOST
+	if json.unmarshal(c.buf[:], &a, allocator = context.temp_allocator) != nil do return {}, LOST
+	return a, a.error
+}
+
+// Said once as it happens, and counted for the end of the run (iphone_summary).
+iphone_cannot :: proc(r: ^Runner, what: string) {
+	p := r.dev.iphone
+	if p.cannot == nil do p.cannot = make(map[string]int, 4, runtime.heap_allocator())
+	note(r, "not possible on a real iPhone: %s", what)
+	if what not_in p.cannot {
+		p.cannot[strings.clone(what, runtime.heap_allocator())] = 1
+		return
+	}
+	p.cannot[what] += 1
+}
+
+// After the flows: what the phone could not do, and how often.
+iphone_summary :: proc(d: ^Device) {
+	if d.iphone == nil do return
+	for what, n in d.iphone.cannot do fmt.printf("Not done on the real iPhone, %d time%s: %s\n", n, "" if n == 1 else "s", what)
+}
+
+// ---- the app --------------------------------------------------------------------------------------
+
+KEYCHAIN_STAYS :: "clearKeychain. iOS gives no way to clear a phone's keychain from outside, and an app's entries outlive its removal: an app that keeps its sign-in there has to clear it itself on its first start"
+
+// launchApp: as on a simulator (exec), clearState before the launch, which returns once the
+// process is started.
+iphone_launch :: proc(r: ^Runner, app: string, d: Launch_App, perms: []Env_Pair, args: []Launch_Arg) -> Err {
+	if d.clear_keychain do iphone_cannot(r, KEYCHAIN_STAYS)
+	t := time.tick_now()
+	if d.clear_state {
+		iphone_clear(r, app) or_return
+		debug_step(r, "clear state", &t)
+	}
+	set_permissions(r, app, perms) or_return
+	if !op_mark(r.c) do return AGENT_LOST
+	list := make([dynamic]string, context.temp_allocator)
+	append(&list, ..ios_launch_arguments(args))
+	env := make(map[string]string, 1, context.temp_allocator)
+	if fast := ios_animation_arguments(args); len(fast) > 0 {
+		append(&list, ..fast)
+		env["FEATUREFLAGS_ENABLED"] = "UIKit/UIPreferences"
+	}
+	if animations == .Off do iphone_cannot(r, "--animations off. Reduce Motion is the phone's own setting: animations ran as with --animations fast")
+	if _, e := iphone_ask(r.dev, {op = "launch", bundle = app, args = list[:], env = env, kill = d.stop_app}); e != "" {
+		return fmt.aprintf("could not launch %s: %s", app, e, allocator = r.alloc)
+	}
+	debug_step(r, "launch", &t)
+	r.launch_due = strings.clone(app, r.alloc)
+	r.ios_app = r.launch_due
+	return nil
+}
+
+iphone_terminate :: proc(r: ^Runner, app: string) -> Err {
+	if _, e := iphone_ask(r.dev, {op = "terminate", bundle = app}); e != "" do return fmt.aprintf("could not stop %s: %s", app, e, allocator = r.alloc)
+	return nil
+}
+
+// clearState: a phone's apps are out of reach, so the app is removed with its data and installed again.
+iphone_clear :: proc(r: ^Runner, app: string) -> Err {
+	p := r.dev.iphone
+	if iphone_app_file == "" {
+		return "clearState reinstalls the app on a real iPhone: name its file with --app-file <app.ipa> (or SPEEDRUN_APP_FILE)"
+	}
+	iphone_read_app(r.dev) or_return
+	if p.app_id != app {
+		return fmt.aprintf("clearState reinstalls the app on a real iPhone: --app-file is %s, not %s", p.app_id, app, allocator = r.alloc)
+	}
+	a, e := iphone_ask(r.dev, {op = "clear", bundle = app, app = iphone_app_file})
+	if e != "" do return fmt.aprintf("could not reinstall %s: %s", app, e, allocator = r.alloc)
+	if !a.staged do note(r, "the app was sent during the install: no copy was waiting on the phone")
+	return nil
+}
+
+@(private = "file")
+iphone_read_app :: proc(d: ^Device) -> Err {
+	p := d.iphone
+	if p.app_read do return nil
+	a, e := iphone_ask(d, {op = "app", app = iphone_app_file})
+	if e != "" do return e
+	p.app_id, p.flutter, p.app_read = strings.clone(a.id, runtime.heap_allocator()), a.flutter, true
+	return nil
+}
+
+// Whether `app` is built with Flutter, as far as its file tells.
+iphone_flutter :: proc(r: ^Runner, app: string) -> bool {
+	if iphone_app_file == "" || iphone_read_app(r.dev) != nil do return false
+	return r.dev.iphone.app_id == app && r.dev.iphone.flutter
+}
+
+iphone_location :: proc(r: ^Runner, lat, lon: f64) -> Err {
+	if _, e := iphone_ask(r.dev, {op = "location", lat = lat, lon = lon}); e != "" do return strings.clone(e, r.alloc)
+	return nil
+}
+
+iphone_open_link :: proc(r: ^Runner, link: string) -> Err {
+	req := make([dynamic]byte, context.temp_allocator)
+	n: [2]byte
+	_ = endian.put_u16(n[:], .Big, u16(len(link)))
+	append(&req, u8(Op.Open_Url), n[0], n[1])
+	append(&req, ..transmute([]byte)link)
+	body, _, ok := call(r.c, req[:])
+	if !ok do return AGENT_LOST
+	rd := Reader{b = body, ok = true}
+	if problem := rd_str(&rd, r.alloc); problem != "" do return fmt.aprintf("could not open %s: %s", link, problem, allocator = r.alloc)
+	return nil
+}
+
+// ---- permission prompts and system alerts ---------------------------------------------------------
+
+// A phone's permissions cannot be set from outside: each is answered when iOS asks, as launchApp's
+// `permissions:` say. What iOS asks, by words of its prompt, and the name flows use for it. English
+// only: in another language a prompt is left to the flow.
+@(private = "file")
+IPHONE_PROMPTS :: [][2]string {
+	{"would like to send you notifications", "notifications"},
+	{"would like to access the camera", "camera"},
+	{"would like to access the microphone", "microphone"},
+	{"photo library", "photos"}, {"access your photos", "photos"}, {"add to your photos", "photos"},
+	{"use your location", "location"}, {"use your approximate location", "location"},
+	{"access your contacts", "contacts"}, {"access your calendar", "calendar"}, {"access your reminders", "reminders"},
+	{"would like to use bluetooth", "bluetooth"}, {"find devices on local networks", "localNetwork"},
+	{"find and connect to devices on your local network", "localNetwork"},
+	{"motion & fitness", "motion"}, {"motion and fitness", "motion"}, {"speech recognition", "speech"},
+	{"to use face id", "faceid"}, {"track your activity across", "userTracking"}, {"use siri", "siri"},
+	{"access apple music", "medialibrary"}, {"control accessories", "homekit"}, {"access your home data", "homekit"},
+}
+
+// The answer for a prompt: "allow", "deny", or "" to leave it to the flow. asks: the permission, ""
+// when the text is no prompt of iOS's.
+iphone_prompt_answer :: proc(perms: []Env_Pair, text: string) -> (answer, asks: string) {
+	low := strings.to_lower(text, context.temp_allocator)
+	for p in IPHONE_PROMPTS do if strings.contains(low, p[0]) {
+		asks = p[1]
+		break
+	}
+	if asks == "" do return "", ""
+	for p in perms do if p.key == "all" do answer = p.value
+	for p in perms do if p.key == asks do answer = p.value
+	switch answer {
+	case "allow", "always", "inuse", "limited": answer = "allow"
+	case "deny", "never":                       answer = "deny"
+	case:                                       answer = ""
+	}
+	return
+}
+
+// The button of a prompt that gives this answer: -1 when none does.
+iphone_prompt_button :: proc(labels: []string, answer: string) -> int {
+	refuses :: proc(l: string) -> bool {
+		return (strings.has_prefix(l, "don") && strings.contains(l, "allow")) || strings.has_prefix(l, "ask app not")
+	}
+	// The widest yes first: a location asked "Once" is asked again at the next start.
+	YES :: []string{"allow while using app", "allow full access", "allow access to all photos", "allow", "ok", "continue", "share all contacts", "allow once"}
+	if answer == "allow" {
+		for want in YES do for label, i in labels do if strings.to_lower(label, context.temp_allocator) == want do return i
+		for label, i in labels {
+			if strings.has_prefix(strings.to_lower(label, context.temp_allocator), "allow") do return i
+		}
+		return -1
+	}
+	for label, i in labels do if refuses(strings.to_lower(label, context.temp_allocator)) do return i
+	for label, i in labels do if strings.to_lower(label, context.temp_allocator) == "cancel" do return i
+	return -1
+}
+
+// An alert iOS leaves over the app that only says something: it takes every touch until it is
+// closed, in this flow and the ones after it. "Unable to Verify App" comes when a freshly installed
+// development build opens while the phone is offline, one for each start, and stays once it is
+// online again. Only with Cancel as its one button: that closes it and decides nothing.
+@(private = "file")
+IPHONE_NOTICES :: []string{"unable to verify app"}
+
+// What the screen shows of iOS's own (an alert, over the app): answered or closed. tapped: read again.
+iphone_answer_alert :: proc(r: ^Runner) -> (tapped: bool, ok: bool) {
+	if len(r.h.roots) == 0 do return false, true
+	for &n, i in r.h.nodes {
+		if n.class != "Alert" do continue
+		text := strings.builder_make(context.temp_allocator)
+		strings.write_string(&text, n.desc)
+		buttons := make([dynamic]int, 0, 4, context.temp_allocator)
+		labels := make([dynamic]string, 0, 4, context.temp_allocator)
+		for k in i + 1 ..< len(r.h.nodes) {
+			c := r.h.nodes[k]
+			if c.depth <= n.depth do break
+			if c.class == "Button" {
+				append(&buttons, k)
+				append(&labels, c.desc if c.desc != "" else c.text)
+			} else if c.class == "StaticText" {
+				strings.write_byte(&text, '\n')
+				strings.write_string(&text, c.desc if c.desc != "" else c.text)
+			}
+		}
+		said := strings.to_string(text)
+		answer, asks := iphone_prompt_answer(r.prompts[:], said)
+		pick := -1
+		if asks != "" {
+			if answer == "" do continue // the flow's own steps answer it
+			pick = iphone_prompt_button(labels[:], answer)
+		} else {
+			for notice in IPHONE_NOTICES {
+				if strings.has_prefix(strings.to_lower(n.desc, context.temp_allocator), notice) && len(labels) == 1 && strings.to_lower(labels[0], context.temp_allocator) == "cancel" do pick = 0
+			}
+		}
+		if pick < 0 do continue
+		b := r.h.nodes[buttons[pick]]
+		note(r, "system alert %q: tapping %q", n.desc, labels[pick])
+		if _, tok := op_press(r.c, b.left + (b.right - b.left) / 2, b.top + (b.bottom - b.top) / 2, IOS_FRAME_TAP_MS); !tok do return false, false
+		return true, true
+	}
+	return false, true
+}

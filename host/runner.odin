@@ -44,6 +44,7 @@ LONG_PRESS_MARGIN_MS       :: 700 // an app's own delay above the default: 800 m
 MAX_RECONNECTS             :: 2 // per flow (run_list)
 IOS_AGENT_LOG_LINES        :: 400 // of the agent's log in a failed flow's debug output
 MAX_ERROR_DIALOGS          :: 3 // Android error dialogs answered per read (answer_error_dialog)
+MAX_IPHONE_ALERTS          :: 10 // Fork: a real iPhone's (iphone_answer_alert): one for each start made offline
 APP_READY_TIMEOUT_MS       :: 20_000 // a launched app's UI
 APP_READY_SLICE_MS         :: 2_000
 
@@ -136,6 +137,7 @@ Runner :: struct {
 	recording:            Recording, // startRecording's, until stopRecording or the end
 	location:             Location_Mock, // Android's mock location (setLocation, travel)
 	notifications:        string, // iOS: "allow" or "deny" answers the notification alert (system.odin)
+	prompts:              []Env_Pair, // Fork: a real iPhone: the permissions last set, for its prompts (iphone.odin)
 	settle_due:           bool, // a change's settle put off until a command needs the screen
 	launch_due:           string, // the app launched, its UI not waited for yet (exec)
 	long_press_ms:        i32, // how long longPressOn holds (long_press_ms proc), 0 until known
@@ -392,6 +394,7 @@ write_flow_artifacts :: proc(r: ^Runner, dir: string, passed: bool) {
 		// and after a lost agent, the end of the one before the restart: why it was lost.
 		if r.dev.platform == .IOS {
 			logs := [2][2]string{{ios_runner_log(r.dev.port), "ios-agent.log"}, {ios_runner_prev_log(r.dev.port), "ios-agent-before-restart.log"}}
+			if r.dev.iphone != nil do logs[0][0], logs[1][0] = r.dev.iphone.log, iphone_prev_log(r.dev) // Fork
 			for l, k in logs {
 				if k == 1 && r.reconnects == 0 do continue
 				if data, err := os.read_entire_file(l[0], context.temp_allocator); err == nil {
@@ -632,6 +635,7 @@ exec :: proc(r: ^Runner, c: ^Cmd) -> (mutating: bool, err: Err) {
 			r.launch_due = strings.clone(app, r.alloc)
 			return true, nil
 		}
+		if r.dev.iphone != nil do return true, iphone_launch(r, app, d, perms, args) // Fork
 		if r.dev.platform == .IOS {
 			ios_motion_start(r.dev, args) // in the background, waited for before the launch
 			if d.clear_keychain {
@@ -678,6 +682,7 @@ exec :: proc(r: ^Runner, c: ^Cmd) -> (mutating: bool, err: Err) {
 			if d.op == .Clear_State && !op_web_clear(r.c, app) do return true, AGENT_LOST
 			return true, nil
 		}
+		if r.dev.iphone != nil do return true, iphone_clear(r, app) if d.op == .Clear_State else iphone_terminate(r, app) // Fork
 		if r.dev.platform == .IOS {
 			// killApp is stopApp on iOS (no process death there).
 			if d.op == .Clear_State do return true, ios_clear_state(r, app)
@@ -726,6 +731,11 @@ exec :: proc(r: ^Runner, c: ^Cmd) -> (mutating: bool, err: Err) {
 		case .Scroll:
 			return true, swipe_points(r, r.w / 2, r.h_px / 2, r.w / 2, i32(f32(r.h_px) * 0.1), 400, nil)
 		case .Clear_Keychain:
+			if r.dev.iphone != nil { // Fork
+				iphone_cannot(r, KEYCHAIN_STAYS)
+				r.warning = "Not done: " + KEYCHAIN_STAYS
+				return false, nil
+			}
 			if r.dev.platform == .IOS {
 				if out, ok := simctl("keychain", r.dev.udid, "reset"); !ok do return true, out
 				return true, nil
@@ -760,6 +770,11 @@ exec :: proc(r: ^Runner, c: ^Cmd) -> (mutating: bool, err: Err) {
 		// iOS opens every link the same way (browser and autoVerify do not apply there).
 		if r.dev.platform == .IOS {
 			if !op_mark(r.c) do return true, AGENT_LOST
+			if r.dev.iphone != nil { // Fork
+				iphone_open_link(r, link) or_return
+				r.opened = time.tick_now()
+				return true, settle(r)
+			}
 			if out, ok := simctl("openurl", r.dev.udid, link); !ok do return true, out
 			return true, settle(r)
 		}
@@ -935,6 +950,7 @@ ios_flutter :: proc(r: ^Runner, app: string) -> bool {
 	if app == "" do return false
 	if r.flutter_apps.allocator.procedure == nil do r.flutter_apps = make(map[string]bool, 4, r.alloc)
 	if v, known := r.flutter_apps[app]; known do return v
+	if r.dev.iphone != nil do return iphone_flutter(r, app) // Fork
 	out, ok := simctl("get_app_container", r.dev.udid, app)
 	v := ok && os.exists(fmt.tprintf("%s/Frameworks/Flutter.framework", strings.trim_space(out)))
 	r.flutter_apps[strings.clone(app, r.alloc)] = v
@@ -1199,7 +1215,7 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 		// Fork: Android: the element holds still (aim), and the spot was not just tapped; after that
 		// wait, all of it again: the screen can have changed (a keyboard come up over the element).
 		el, x, y = aim(r, c, d, el) or_return
-		if r.dev.platform == .Android {
+		if careful(r) {
 			sx, sy := x, y
 			if d.point != "" {
 				p := eval(r, d.point) or_return
@@ -1452,7 +1468,7 @@ aim :: proc(r: ^Runner, c: ^Cmd, d: Tap, el: int) -> (idx: int, x, y: i32, err: 
 		reads := r.reads
 		idx, x, y = uncovered_point(r, d.sel, idx, c.optional) or_return
 		// It dragged the element clear, or hid the keyboard: at rest again?
-		if r.dev.platform != .Android || r.reads == reads do break
+		if !careful(r) || r.reads == reads do break
 		rest_after_drag(r)
 		reads = r.reads
 		was := node_center(r.h.nodes[idx])
@@ -1486,7 +1502,7 @@ SAME_SPOT_GAP_MS :: 700
 
 @(private = "file")
 same_spot_wait :: proc(r: ^Runner, x, y: i32) -> (waited: bool) {
-	if r.dev.platform != .Android do return false
+	if !careful(r) do return false
 	near := max(int(r.w) / 20, 16)
 	left: time.Duration
 	for s in r.taps {
@@ -1513,7 +1529,7 @@ KEYBOARD_COME_REST_MS :: 800
 @(private = "file")
 at_rest :: proc(r: ^Runner, sel: ^Selector, el: int, optional: bool) -> (idx: int, err: Err) {
 	idx = el
-	if r.dev.platform != .Android do return
+	if !careful(r) do return
 	for _ in 0 ..< STEADY_ROUNDS {
 		// A field was just tapped: its keyboard is given until KEYBOARD_COME_REST_MS after that.
 		keyboard: i32
@@ -1528,9 +1544,17 @@ at_rest :: proc(r: ^Runner, sel: ^Selector, el: int, optional: bool) -> (idx: in
 		note(r, "%s %d,%d-%d,%d %v since the read: waited %.0f ms, reading again", n.class, n.left, n.top, n.right, n.bottom, status, f64(waited_us) / 1000)
 		if !read_screen(r) do return idx, AGENT_LOST
 		idx = find_element(r, sel, optional, -1) or_return
-		if status == .Moving do return
+		// An iPhone app that does not say where an element is will not on the next read either.
+		if status == .Moving || (status == .Unknown && r.dev.iphone != nil) do return
 	}
 	return
+}
+
+// Fork: taps wait for what they tap to hold still on Android and on a real iPhone. A simulator runs
+// its apps' animations 10x faster and keeps the original's taps.
+@(private = "file")
+careful :: proc(r: ^Runner) -> bool {
+	return r.dev.platform == .Android || r.dev.iphone != nil
 }
 
 // Fork: a drag that does not fling, and when it ended (rest_after_drag). end: Action_Result.drag_end.
@@ -1562,7 +1586,7 @@ OPEN_WAIT_MS :: 2000
 
 @(private = "file")
 rest_after_drag :: proc(r: ^Runner) {
-	if r.dev.platform != .Android || r.drag_ended == {} do return
+	if !careful(r) || r.drag_ended == {} do return
 	left := DRAG_REST_MS * time.Millisecond - time.tick_since(r.drag_ended)
 	r.drag_ended = {}
 	if left <= 0 do return
@@ -2830,7 +2854,7 @@ SWIPE_STILL_MAX_MS :: 2000
 
 @(private = "file")
 still_after_swipe :: proc(r: ^Runner) {
-	if r.dev.platform != .Android do return
+	if !careful(r) do return
 	// A read that fails is the next command's to recover from: the swipe is made, and run again it
 	// would turn the wheel twice.
 	if !read_screen(r) do return
@@ -3848,8 +3872,19 @@ read_screen :: proc(r: ^Runner) -> bool {
 			if !read_screen_once(r) do return false
 		}
 	}
+	// Fork: a real iPhone's permission prompts and the alerts iOS leaves over the app: several can be
+	// queued behind one another.
+	if r.dev.iphone != nil {
+		for _ in 0 ..< MAX_IPHONE_ALERTS {
+			tapped, ok := iphone_answer_alert(r)
+			if !ok do return false
+			if !tapped do break
+			if settle(r) != nil do return false
+			if !read_screen_once(r) do return false
+		}
+	}
 	// On iOS the notification alert is answered on hierarchy reads.
-	if r.dev.platform == .IOS && r.notifications != "" {
+	if r.dev.platform == .IOS && r.dev.iphone == nil && r.notifications != "" {
 		tapped, ok := answer_notification_alert(r)
 		if !ok do return false
 		if tapped {

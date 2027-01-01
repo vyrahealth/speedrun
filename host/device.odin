@@ -114,6 +114,7 @@ Device :: struct {
 	scales_kept:    bool, // Android: this run set the animation scales (device_prepare); as found: SCALES_RECORD
 	keys_on:        bool, // Android: this run turned the key service on (key_service_on)
 	a11y_was:       string, // Android: accessibility_enabled as found ("null" or "0"), when the key service changed it
+	iphone:         ^Iphone, // Fork: a real iPhone (iphone.odin); nil: a simulator, or no iOS
 }
 
 // The device adb talks to (--device); empty: adb's default (ANDROID_SERIAL, or the only one).
@@ -163,7 +164,7 @@ animations_for :: proc(p: Platform) -> Animations {
 	if animations != .Default do return animations
 	switch p {
 	case .Android: return .Off
-	case .IOS:     return .Fast
+	case .IOS:     return .Normal if iphone_chosen else .Fast // Fork: a real iPhone's apps as people have them
 	case .Web:     return .Normal
 	}
 	return .Normal
@@ -397,6 +398,7 @@ device_select :: proc(d: ^Device, platform, device: string, port_given: bool) ->
 			// A simulator a runner was started for, else a booted one.
 			sim := false
 			for r in ios_records() do if r.udid == device do sim = true
+			if iphone_id(device) do sim = true // Fork
 			if !sim do _, sim = is_sim(booted_simulators(), device)
 			d.platform = .IOS if sim else .Android
 		} else if !ANDROID_AGENT {
@@ -404,6 +406,8 @@ device_select :: proc(d: ^Device, platform, device: string, port_given: bool) ->
 		} else if out, ok := adb("devices"); ok && strings.count(out, "\tdevice") > 0 {
 			d.platform = .Android
 		} else if len(booted_simulators()) > 0 {
+			d.platform = .IOS
+		} else if phones, perr := iphones(); perr == "" && len(phones) > 0 { // Fork
 			d.platform = .IOS
 		} else {
 			return "No device: connect an Android device or emulator (adb devices), or boot an iOS simulator."
@@ -422,6 +426,7 @@ device_select :: proc(d: ^Device, platform, device: string, port_given: bool) ->
 		adb_serial = device
 		return ""
 	}
+	if iphone_id(device) do return iphone_select(d, device) // Fork
 	want := device
 	sims: []Simulator
 	listed := false
@@ -471,7 +476,7 @@ device_select :: proc(d: ^Device, platform, device: string, port_given: bool) ->
 	case len(sims) == 1:
 		d.udid, d.name = strings.clone(sims[0].udid), strings.clone(sims[0].name)
 	case len(sims) == 0:
-		return "No booted iOS simulator (xcrun simctl boot <udid>)."
+		if e := iphone_select(d, ""); e != "" do return fmt.tprintf("No booted iOS simulator (xcrun simctl boot <udid>). %s", e) // Fork
 	case:
 		names := make([dynamic]string, context.temp_allocator)
 		for s in sims do append(&names, fmt.tprintf("%s (%s)", s.name, s.udid))
@@ -537,6 +542,7 @@ device_start :: proc(d: ^Device, verbose := false) -> (err: string) {
 	act := posix.sigaction_t{sa_handler = on_signal, sa_flags = {.RESTART, .SA_NODEFER}}
 	posix.sigaction(.SIGINT, &act, nil)
 	posix.sigaction(.SIGTERM, &act, nil)
+	if d.iphone != nil do return iphone_start(d) // Fork
 	if d.platform == .IOS do return ios_start(d)
 	if d.platform == .Web do return web_start(d)
 
@@ -597,6 +603,11 @@ agent_port :: proc(d: ^Device) -> int {
 device_stop :: proc(d: ^Device) {
 	if d.platform == .Web {
 		web_stop()
+		current = nil
+		return
+	}
+	if d.iphone != nil { // Fork
+		iphone_stop(d)
 		current = nil
 		return
 	}
@@ -753,6 +764,7 @@ ios_runner_prev_log :: proc(port: int) -> string {
 // killed). The caller connects again.
 device_restart :: proc(d: ^Device) -> string {
 	if answers_ping(agent_port(d), AGENT_PING_TIMEOUT) do return ""
+	if d.iphone != nil do return iphone_restart(d) // Fork
 	if d.platform == .IOS {
 		simctl("terminate", d.udid, IOS_RUNNER_APP)
 		d.started, d.serving, d.warm = false, false, false
@@ -1015,7 +1027,6 @@ ios_products :: proc() -> (dir: string, err: string) {
 
 // An agent serving on 127.0.0.1:port (it answers PING). With a timeout, an agent busy with
 // another client (the iOS runner serves one at a time) counts as not answering.
-@(private = "file")
 answers_ping :: proc(port: int, timeout: time.Duration = 0) -> bool {
 	sock, dialed := agent_dial(port)
 	if !dialed do return false

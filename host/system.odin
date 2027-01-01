@@ -24,6 +24,12 @@ set_permissions :: proc(r: ^Runner, app: string, perms: []Env_Pair) -> Err {
 	if r.dev.platform == .IOS {
 		// The runner keeps the last permissions it was given (XCTestIOSDevice.setPermissions).
 		r.notifications = strings.clone(notification_answer(values), r.alloc)
+		if r.dev.iphone != nil { // Fork: answered as iOS asks (iphone_answer_alert)
+			prompts := make([]Env_Pair, len(values), r.alloc)
+			for v, i in values do prompts[i] = {strings.clone(v.key, r.alloc), strings.clone(v.value, r.alloc)}
+			r.prompts = prompts
+			return nil
+		}
 		return ios_set_permissions(r, app, values)
 	}
 	for p in values do if p.key == "all" do android_set_all_permissions(r, app, p.value)
@@ -548,6 +554,11 @@ active_window_rotated :: proc(r: ^Runner, landscape: bool) -> (waited: bool) {
 device_mode :: proc(r: ^Runner, op: Device_Mode_Op) -> (mutating: bool, err: Err) {
 	switch op {
 	case .Airplane_On, .Airplane_Off, .Airplane_Toggle:
+		if r.dev.iphone != nil { // Fork
+			iphone_cannot(r, "airplane mode. Nothing outside the phone can switch it")
+			r.warning = "Not done: a real iPhone's airplane mode cannot be switched from outside"
+			return false, nil
+		}
 		// Airplane mode is not available on iOS simulators, nor in the browser: a no-op.
 		if r.dev.platform != .Android do return true, nil
 		on := op == .Airplane_On
@@ -762,6 +773,7 @@ DEVICE_RECORDING :: "/sdcard/speedrun-recording.mp4"
 start_recording :: proc(r: ^Runner, file: string) -> Err {
 	if r.recording.active do return nil
 	if r.dev.platform == .Web do return web_start_recording(r, file)
+	if r.dev.iphone != nil do return "startRecording is not possible on a real iPhone" // Fork
 	null, nerr := os.open("/dev/null", {.Write})
 	if nerr != nil do return "cannot open /dev/null"
 	defer os.close(null)
@@ -841,6 +853,7 @@ add_media :: proc(r: ^Runner, files: []string) -> Err {
 			return fmt.aprintf("Extension .%s is not yet supported for add media", ext, allocator = r.alloc)
 		}
 		if r.dev.platform == .Web do continue // a page has no photo library (Maestro: a no-op)
+		if r.dev.iphone != nil do return "addMedia is not possible on a real iPhone: iOS lets nothing into the photo library from outside" // Fork
 		if r.dev.platform == .IOS {
 			add_media_ios(r, f) or_return
 			continue
@@ -905,6 +918,7 @@ set_location :: proc(r: ^Runner, latitude, longitude: f64, keep_sending := true)
 	lat, lon := kotlin_double(latitude, context.temp_allocator), kotlin_double(longitude, context.temp_allocator)
 	// Web: the page's geolocation, allowed (Maestro sets it, without the permission).
 	if r.dev.platform == .Web do return nil if op_web_geo(r.c, latitude, longitude) else AGENT_LOST
+	if r.dev.iphone != nil do return iphone_location(r, latitude, longitude) // Fork
 	if r.dev.platform == .IOS {
 		if out, ok := simctl("location", r.dev.udid, "set", fmt.tprintf("%s,%s", lat, lon)); !ok do return strings.clone(out, r.alloc)
 		return nil

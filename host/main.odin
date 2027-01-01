@@ -44,6 +44,7 @@ Op :: enum u8 {
 	Tap_Off_Keyboard = 27, // Android agent: Tap, not made when the keyboard has come over the point
 	Steady      = 28, // Fork: Android agent: whether a node of the last screen read holds still
 	Ends        = 29, // Fork: Android agent: where the list at a point can still scroll, up and down
+	Open_Url    = 30, // Fork: iOS agent, a real iPhone: open a link
 }
 
 KEYCODE_BACK :: 4

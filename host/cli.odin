@@ -19,6 +19,8 @@ Test_Options :: struct {
 	inputs:                     [dynamic]string,
 	config:                     string,
 	env:                        [dynamic]Env_Pair,
+	env_file:                   string, // Fork: --env-file, for the shards
+	env_file_n:                 int, // how many of env are its values: the first ones, so that -e wins
 	format:                     Report_Format,
 	output:                     string,
 	test_suite_name:            string,
@@ -62,7 +64,32 @@ Options (the same as maestro test's):
 speedrun's own:
   --plain (or --no-ansi)     --timings <file.json>       --port <n>       --instrument
   --animations off|fast|normal|default    how the device runs animations (default:
-                             Android off, iOS fast, web normal)`
+                             Android off, iOS fast, web normal, a real iPhone normal)
+  --env-file <file>          KEY=VALUE lines, for values that belong on no command line
+A real iPhone on USB (docs/iphone.md):
+  --iphone-helper <file>     speedrun's helper, signed for your team (agent/ios/build-iphone.sh)
+  --app-file <app.ipa>       the app under test: clearState installs it again`
+
+// Fork: --env-file's KEY=VALUE lines. A command line can be read by every user of the machine.
+@(private = "file")
+read_env_file :: proc(path: string, env: ^[dynamic]Env_Pair) -> bool {
+	data, err := os.read_entire_file(path, context.allocator)
+	if err != nil {
+		fmt.eprintf("could not read the env file %s: %v\n", path, err)
+		return false
+	}
+	for line, i in strings.split_lines(string(data)) {
+		l := strings.trim_space(line)
+		if l == "" || l[0] == '#' do continue
+		k, eq, v := strings.partition(l, "=")
+		if eq == "" {
+			fmt.eprintf("%s: line %d is not KEY=VALUE\n", path, i + 1)
+			return false
+		}
+		append(env, Env_Pair{k, v})
+	}
+	return true
+}
 
 // args: what follows `test`; globals: -p/--device given before `test`.
 run_test_cli :: proc(args: []string, global_platform, global_device: string) -> int {
@@ -76,6 +103,7 @@ run_test_cli :: proc(args: []string, global_platform, global_device: string) -> 
 	o.platform = global_platform
 	if global_device != "" do append_list(&o.devices, global_device)
 	legacy_shards := 0
+	file_env: [dynamic]Env_Pair // Fork
 	for i := 0; i < len(args); i += 1 {
 		a := args[i]
 		name, eq, inline := strings.partition(a, "=")
@@ -89,7 +117,8 @@ run_test_cli :: proc(args: []string, global_platform, global_device: string) -> 
 			     "--test-output-dir", "--include-tags", "--exclude-tags", "-s", "--shards", "--shard-split",
 			     "--shard-all", "-p", "--platform", "--device", "--udid", "--timings", "--port",
 			     "--shard-worker", "--shard-result", "--animations",
-			     "--screen-size", "--api-url", "--api-key", "--apple-team-id", "--driver-host-port":
+			     "--screen-size", "--api-url", "--api-key", "--apple-team-id", "--driver-host-port",
+			     "--env-file", "--iphone-helper", "--app-file": // Fork
 				return true
 			}
 			return false
@@ -114,6 +143,13 @@ run_test_cli :: proc(args: []string, global_platform, global_device: string) -> 
 				return 2
 			}
 			append(&o.env, Env_Pair{k, v})
+		case "--env-file": // Fork
+			if !read_env_file(value, &file_env) do return 2
+			o.env_file = value
+		case "--iphone-helper": // Fork
+			iphone_helper = value
+		case "--app-file": // Fork
+			iphone_app_file = value
 		case "--config":
 			o.config = value
 		case "--format":
@@ -182,7 +218,7 @@ run_test_cli :: proc(args: []string, global_platform, global_device: string) -> 
 		case "--shard-result":
 			o.worker_result = value
 		case "--apple-team-id":
-			fmt.eprintln("Real iOS devices (--apple-team-id) are not supported yet: speedrun runs on iOS simulators.")
+			fmt.eprintln("--apple-team-id is not used: a real iPhone's helper is signed once, with agent/ios/build-iphone.sh, and named with --iphone-helper.")
 			return 2
 		case "--analyze":
 			fmt.eprintln("--analyze (AI insights) is not supported: ignored.")
@@ -206,6 +242,11 @@ run_test_cli :: proc(args: []string, global_platform, global_device: string) -> 
 			fmt.eprintf("Unknown option: '%s'\n%s\n", a, TEST_USAGE)
 			return 2
 		}
+	}
+	if len(file_env) > 0 { // Fork
+		o.env_file_n = len(file_env)
+		append(&file_env, ..o.env[:])
+		o.env = file_env
 	}
 	if len(o.inputs) == 0 {
 		fmt.eprintf("Missing required parameter: '<flowFiles>'\n%s\n", TEST_USAGE)
@@ -288,6 +329,7 @@ run_test :: proc(o: ^Test_Options) -> int {
 
 	if o.worker_result != "" {
 		suite := run_suite(&c, &dev, &plan, o, device_id, debug_dir, max(o.worker_shard, 0))
+		iphone_summary(&dev) // Fork
 		data, _ := json.marshal(suite, {}, context.allocator)
 		if os.write_entire_file(o.worker_result, data) != nil do cli_error(fmt.tprintf("could not write %s", o.worker_result))
 		return 0 if suite.passed else 1
@@ -298,6 +340,7 @@ run_test :: proc(o: ^Test_Options) -> int {
 			env = o.env[:], device_id = device_id, timings_path = o.timings, plain = o.plain,
 			flow_dir = flow_dir(debug_dir, flow_file_name(plan.flows[0]), -1),
 		}, context.allocator)
+		iphone_summary(&dev) // Fork
 		if !res.passed {
 			fmt.println()
 			fmt.println("==== Debug output (logs & screenshots) ====")
@@ -311,6 +354,7 @@ run_test :: proc(o: ^Test_Options) -> int {
 		return 2
 	}
 	suite := run_suite(&c, &dev, &plan, o, device_id, debug_dir, -1)
+	iphone_summary(&dev) // Fork
 	save_report(o, []Suite_Result{suite})
 	return 0 if suite.passed else 1
 }
@@ -514,6 +558,7 @@ connected_devices :: proc(platform: string) -> (out: [dynamic]Shard_Device) {
 	}
 	if platform == "" || platform == "ios" {
 		for sim in booted_simulators() do append(&out, Shard_Device{strings.clone(sim.udid), "ios"})
+		if phones, err := iphones(); err == "" do for p in phones do append(&out, Shard_Device{strings.clone(p.udid), "ios"}) // Fork
 	}
 	return
 }
@@ -601,7 +646,11 @@ run_shards :: proc(o: ^Test_Options, plan: ^Plan, requested: int, debug_dir: str
 		if o.headless do append(&args, "--headless")
 		if o.screen_size != "" do append(&args, "--screen-size", o.screen_size)
 		if animations != .Default do append(&args, "--animations", animations_name(animations))
-		for e in o.env do append(&args, "-e", fmt.aprintf("%s=%s", e.key, e.value))
+		// Fork: a file's values stay off the command line, the named ones after it (the last wins).
+		if o.env_file != "" do append(&args, "--env-file", o.env_file)
+		for e in o.env[o.env_file_n:] do append(&args, "-e", fmt.aprintf("%s=%s", e.key, e.value))
+		if iphone_helper != "" do append(&args, "--iphone-helper", iphone_helper)
+		if iphone_app_file != "" do append(&args, "--app-file", iphone_app_file)
 		append(&args, ..chunks[k][:])
 		p, err := os.process_start({command = args[:], stdout = os.stdout, stderr = os.stderr})
 		if err != nil {
