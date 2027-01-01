@@ -2832,11 +2832,12 @@ still_after_swipe :: proc(r: ^Runner) -> Err {
 	start := time.tick_now()
 	since := start
 	if !read_screen(r) do return AGENT_LOST
-	last := r.h.hash
+	// Both: the hash has the places and texts, the content the descriptions (a wheel's value is one).
+	hash, content := r.h.hash, r.h.content
 	for time.tick_since(since) < SWIPE_STILL_MS * time.Millisecond && time.tick_since(start) < SWIPE_STILL_MAX_MS * time.Millisecond {
 		time.sleep(30 * time.Millisecond)
 		if !read_screen(r) do return AGENT_LOST
-		if r.h.hash != last do last, since = r.h.hash, time.tick_now()
+		if r.h.hash != hash || r.h.content != content do hash, content, since = r.h.hash, r.h.content, time.tick_now()
 	}
 	if since != start do note(r, "the screen still changed %.0f ms after the swipe had settled", time.duration_milliseconds(time.tick_diff(start, since)))
 	return nil
