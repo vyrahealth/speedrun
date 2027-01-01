@@ -222,8 +222,13 @@ func (p *phone) launch(bundle string, args []string, env map[string]string, kill
 		options["KillExisting"] = uint64(1)
 	}
 	var err error
-	// A connection the phone closed meanwhile (an install restarts services) is made again, once.
+	// A connection of its own for each start: iOS takes 2 s longer for the next one on a connection
+	// that has started an app. And once more should it fail.
 	for attempt := 0; attempt < 2; attempt++ {
+		if p.apps != nil {
+			_ = p.apps.Close()
+			p.apps = nil
+		}
 		var c *instruments.ProcessControl
 		if c, err = p.processes(); err != nil {
 			return 0, err
@@ -233,8 +238,6 @@ func (p *phone) launch(bundle string, args []string, env map[string]string, kill
 			p.pids[bundle] = pid
 			return pid, nil
 		}
-		_ = c.Close()
-		p.apps = nil
 	}
 	return 0, explain(err)
 }
