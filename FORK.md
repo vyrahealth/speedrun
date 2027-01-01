@@ -36,6 +36,28 @@ Changed files carry a `Fork:` comment where they differ.
   drag. A list pulled past its end took the next tap for a touch that stops it, and it was lost.
 - `host/runner.odin`: on Android a card drawn under an element no longer counts as covering it.
 
+### Real iPhones
+
+The original drives iOS simulators only. This fork also runs flows on an iPhone over USB, from Linux
+or macOS (`docs/iphone.md`). On a simulator and on Android nothing of it runs.
+
+- `iphone/`: added. `speedrun-iphone`, a program in Go on top of go-ios (MIT): finds the phone, opens
+  its developer tunnel without root, installs and starts the agent, carries its port, and launches,
+  stops and reinstalls apps. `clearState` sends the next copy of the app while a flow runs.
+- `host/iphone.odin`, `host/iphone_test.odin`: added. The computer's side: choosing a phone, starting
+  the bridge, `launchApp`, `clearState`, `openLink`, permission prompts, and what a phone cannot do.
+- `host/device.odin`, `host/runner.odin`, `host/system.odin`, `host/cli.odin`, `host/main.odin`: a
+  branch to it where `simctl` was used. Taps, swipes and `scrollUntilVisible` are as careful there as
+  on Android (above), and a scroll turns round at the list's end.
+- `host/cli.odin`: `--iphone-helper`, `--app-file`, and `--env-file` for values that belong on no
+  command line.
+- `agent/ios/SpeedrunAgentUITests/Iphone.swift`: added. After typing, the settle waits until the
+  phone's keyboard, which iOS hides for keys from outside, is back; whether an element holds still;
+  links; frames of views another process draws. Small changes in `Agent`, `Input`, `Ops`, `Screen`
+  and `Settle.swift` use them.
+- `agent/ios/build-iphone.sh`: added. Builds the agent for a phone, signed for the user's own team.
+- `build.sh`, `package.sh`, `.github/workflows/fork-build.yml`, `NOTICE`: the bridge and its licences.
+
 ## Known limit
 
 - A list its app draws upside down (React Native's `inverted`) says its ends the other way round, so

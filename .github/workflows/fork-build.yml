@@ -58,6 +58,9 @@ jobs:
           export SPEEDRUN_VERSION="$(git describe --tags --match 'v*' --long)"
           ./package.sh
 
+      - name: Test the computer's side
+        run: odin test host -define:ANDROID_AGENT=false -out:"$RUNNER_TEMP/host-test"
+
       - name: Check the package
         run: |
           tar -xzf dist/speedrun-*-linux-*.tar.gz -C "$RUNNER_TEMP"
