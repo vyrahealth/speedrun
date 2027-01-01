@@ -93,7 +93,7 @@ Runner :: struct {
 	taps_n:               int,
 	field_tapped:         time.Tick, // Fork: Android: when a text field was, until the next tap (at_rest)
 	drag_ended:           time.Tick, // Fork: Android: when the last drag did, until a tap (rest_after_drag)
-	opened:               time.Tick, // Fork: when the last tap, link, launch or Back went out (OPEN_WAIT_MS)
+	opened:               time.Tick, // Fork: when the last tap, key, link or launch went out (OPEN_WAIT_MS)
 	c:                    ^Conn,
 	dev:                  ^Device, // platform, simulator (iOS app control goes through simctl)
 	alloc:                mem.Allocator, // the run's lifetime
@@ -707,6 +707,7 @@ exec :: proc(r: ^Runner, c: ^Cmd) -> (mutating: bool, err: Err) {
 		return true, settle(r, no_change_ms = SETTLE_TYPED_NO_CHANGE_MS)
 	case Key_Press:
 		if _, ok := op_key(r.c, d.keycode); !ok do return true, AGENT_LOST
+		r.opened = time.tick_now()
 		return true, settle(r)
 	case Navigate:
 		switch d {
@@ -1553,7 +1554,7 @@ DRAG_REST_MS :: 500
 // Fork: Android: how long scrollUntilVisible waits at a list's end for more to load.
 END_WAIT_MS :: 1500
 
-// Fork: Android: how long after the tap (link, launch, Back) before it scrollUntilVisible looks for the
+// Fork: Android: how long after the tap (key, link, launch) before it scrollUntilVisible looks for the
 // element before its first drag. The screen that opened may still be loading, which shows nowhere in
 // the tree: a chat dragged 0.2 s after it opened was off its bottom when its messages came in, and the
 // reply under the one looked for stayed below the screen.
@@ -1593,7 +1594,8 @@ frame_hold :: proc(r: ^Runner, unknown: bool, class: string) -> bool {
 @(private = "file")
 tap_at :: proc(r: ^Runner, x, y: i32, frame: bool, off_keyboard := false) -> Err {
 	defer {
-		r.taps[r.taps_n % len(r.taps)] = {x, y, time.tick_now()}
+		r.opened = time.tick_now()
+		r.taps[r.taps_n % len(r.taps)] = {x, y, r.opened}
 		r.taps_n += 1
 	}
 	note(r, "tap at %d,%d%s", x, y, fmt.tprintf(" (held %d ms)", IOS_FRAME_TAP_MS) if frame else "")
@@ -2597,12 +2599,21 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 			settle(r, d.settle_ms, no_change_ms = 0) or_return
 			moving = false
 		}
-		look: i64 = 0
-		if r.dev.platform == .Android && !sideways && swiped == {} && r.opened != {} {
-			look = min(OPEN_WAIT_MS - i64(time.duration_milliseconds(time.tick_since(r.opened))), (end - time.tick_now()._nsec) / 1_000_000)
-		}
-		el, found, ferr := try_find(r, d.sel, max(look, 0))
+		el, found, ferr := try_find(r, d.sel, 0)
 		if ferr != nil do return ferr
+		if !found && r.dev.platform == .Android && !sideways && swiped == {} && r.opened != {} {
+			look := OPEN_WAIT_MS - i64(time.duration_milliseconds(time.tick_since(r.opened)))
+			// At most half of a short timeout: the rest is for the drags.
+			look = min(look, (end - time.tick_now()._nsec) / 2_000_000)
+			if look > 0 {
+				el, found = try_find(r, d.sel, look) or_return
+				// It came while the screen was still changing: settled, and found again (find_element).
+				if found {
+					settle(r, d.settle_ms, no_change_ms = 0) or_return
+					el, found = try_find(r, d.sel, 0) or_return
+				}
+			}
+		}
 		if sideways && n_lines == 0 {
 			lines, n_lines = side_lines(r, d.sel, dir)
 			cx, cy, ex, ey = expand_values(lines[0])

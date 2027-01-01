@@ -26,7 +26,7 @@ Changed files carry a `Fork:` comment where they differ.
   element waits 1.5 s for more to load, then turns round and looks again on the way back. It used to
   pull at the end until it failed.
 - `host/runner.odin`: on Android `scrollUntilVisible` looks for the element until 2 s after the tap,
-  link or launch before it, and only then drags. A chat was dragged before its messages had loaded.
+  key, link or launch before it, and only then drags. A chat was dragged before its messages had loaded.
 - `host/runner.odin`: on Android two taps on the same spot come 0.7 s apart at least. Buttons that
   drop a quick second press lost the second one.
 - `Agent.kt`, `host/runner.odin`: on Android a scroll's drags end with a finger lift, no longer with

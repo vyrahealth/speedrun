@@ -1270,7 +1270,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
             val c = n.className?.toString() ?: ""
             if (c.contains("Horizontal") || c.contains("ViewPager")) return@lastOrNull false
             val rows = n.collectionInfo
-            scrollEnds(n) != 0 && !(rows != null && rows.rowCount == 1 && rows.columnCount != 1)
+            scrollEnds(n) != 0 && !(rows != null && rows.rowCount == 1 && (rows.columnCount > 1 || rows.columnCount < 0))
         }
     }
 
