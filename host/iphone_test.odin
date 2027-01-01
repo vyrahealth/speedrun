@@ -26,7 +26,9 @@ iphone_prompts :: proc(t: ^testing.T) {
 	check(t, {{"all", "allow"}, {"notifications", "deny"}}, "“App” Would Like to Send You Notifications", "deny", "notifications")
 	check(t, {{"all", "unset"}}, "“App” Would Like to Send You Notifications", "", "notifications")
 	check(t, {{"location", "inuse"}}, "Allow “App” to use your location?", "allow", "location")
-	check(t, {{"camera", "allow"}}, "Allow “App” to use your location?", "", "location")
+	check(t, {{"microphone", "allow"}}, "Allow “App” to access what is said using speech recognition?", "allow", "speech")
+	check(t, {{"camera", "allow"}, {"microphone", "deny"}}, "Allow “App” to use your location?", "", "location")
+	check(t, {}, "Allow “App” to use your location?", "", "location")
 	check(t, all, "Delete this meal?", "", "")
 	check(t, all, "Sign in to iCloud", "", "")
 }

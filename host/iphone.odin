@@ -419,6 +419,11 @@ iphone_prompt_answer :: proc(perms: []Env_Pair, text: string) -> (answer, asks: 
 		break
 	}
 	if asks == "" do return "", ""
+	// One the flow does not name, and no `all`: as the ones it names, when they agree. A flow that
+	// allows the microphone meets iOS's question about speech as well.
+	agree := len(perms) > 0
+	for p in perms do agree &&= p.value == perms[0].value
+	if agree do answer = perms[0].value
 	for p in perms do if p.key == "all" do answer = p.value
 	for p in perms do if p.key == asks do answer = p.value
 	switch answer {
