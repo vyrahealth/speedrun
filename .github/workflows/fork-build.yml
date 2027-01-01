@@ -1,4 +1,4 @@
-# This fork's build (not in the original project): the Linux package, Android only, from the
+# This fork's build (not in the original project): the Linux package (Android, and real iPhones through its bridge), from the
 # commit that was pushed. Every tool it downloads is pinned: actions by commit, Odin by its
 # SHA-256, Gradle by the SHA-256 in gradle-wrapper.properties. It only reads the repository and
 # keeps the package as an artifact of the run; it publishes nothing.
@@ -6,7 +6,7 @@ name: Fork build
 
 on:
   push:
-    branches: [vyra, 'fix/**']
+    branches: [vyra, 'fix/**', 'feat/**']
   workflow_dispatch:
 
 permissions:
@@ -32,6 +32,15 @@ jobs:
           java-version: '17'
           cache: gradle
 
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: iphone/go.mod
+          cache-dependency-path: iphone/go.sum
+
+      - name: Test the bridge to real iPhones
+        working-directory: iphone
+        run: go vet ./... && go test ./...
+
       - name: Install Odin
         run: |
           curl -fsSL -o "$RUNNER_TEMP/odin.tar.gz" "https://github.com/odin-lang/Odin/releases/download/$ODIN_VERSION/odin-linux-amd64-$ODIN_VERSION.tar.gz"
@@ -48,6 +57,7 @@ jobs:
         run: |
           tar -xzf dist/speedrun-*-linux-*.tar.gz -C "$RUNNER_TEMP"
           SPEEDRUN_NO_UPDATE_CHECK=1 "$RUNNER_TEMP"/speedrun-*-linux-*/speedrun --version
+          "$RUNNER_TEMP"/speedrun-*-linux-*/speedrun-iphone 2>&1 | grep -q '^usage: speedrun-iphone'
           ls -l dist; cat dist/*.sha256
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

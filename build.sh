@@ -83,4 +83,15 @@ ios_define=()
 [ -n "$IOS_AGENT_ID" ] && ios_define=(-define:IOS_AGENT_ID="$IOS_AGENT_ID")
 odin build host -o:speed -out:speedrun -define:SPEEDRUN_VERSION="$VERSION" -define:ANDROID_AGENT=$ANDROID ${ios_define[@]+"${ios_define[@]}"}
 
+# Fork: the bridge to real iPhones (iphone/), a program of its own next to speedrun, for this
+# machine. Without Go, or with SPEEDRUN_NO_IPHONE=1, speedrun is as before: no real iPhones.
+if [ "${SPEEDRUN_NO_IPHONE:-}" = 1 ]; then
+  echo "== No bridge to real iPhones (SPEEDRUN_NO_IPHONE=1)"
+elif command -v go >/dev/null; then
+  echo "== Building the bridge to real iPhones (Go)"
+  (cd iphone && CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o ../speedrun-iphone .)
+else
+  echo "== No Go: speedrun without its bridge to real iPhones"
+fi
+
 echo "Done: ./speedrun test <flow file or folder>"

@@ -31,6 +31,11 @@ cp host/js/datafaker/LICENSE "$stage/licenses/datafaker.txt"
 cp host/js/intl/LICENSE "$stage/licenses/icu.txt"
 cp host/image/build/LICENSE.txt "$stage/licenses/stb.txt"
 cp host/fast_boot/LICENSE "$stage/licenses/simslim.txt"
+if [ -x speedrun-iphone ] && [ "${SPEEDRUN_NO_IPHONE:-}" != 1 ]; then # Fork
+  cp speedrun-iphone "$stage/"
+  cp docs/iphone.md "$stage/IPHONE.md"
+  iphone/licenses.sh > "$stage/licenses/speedrun-iphone.txt"
+fi
 if command -v xcodebuild > /dev/null; then
   ios="Android and iOS simulators (the iOS agent was built with $(xcodebuild -version | sed -n 1p))"
 else

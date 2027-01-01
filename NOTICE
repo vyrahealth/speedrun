@@ -17,3 +17,10 @@ It includes third-party software, each under its own license (their texts: `spee
   each header. https://github.com/nothings/stb
 - SimSlim's list of an iOS simulator's background services (host/slim/services.txt), MIT
   License: host/slim/LICENSE. https://github.com/MobAI-App/simslim
+- Fork: speedrun-iphone (iphone/), the bridge to real iPhones, links go-ios, MIT License, Copyright
+  (c) 2019 danielpaulus, https://github.com/danielpaulus/go-ios, and the modules in iphone/go.sum
+  (their texts: licenses/speedrun-iphone.txt in a release archive, made by iphone/licenses.sh).
+- Fork: how links are opened, and that views of another process report frames in their own
+  coordinates, were learned from WebDriverAgent (BSD License, https://github.com/appium/WebDriverAgent)
+  and maestro-runner (Apache License 2.0, https://github.com/devicelab-dev/maestro-runner). No code
+  of theirs is included.
