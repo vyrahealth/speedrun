@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -261,8 +262,30 @@ func (p *phone) terminate(bundle string) error {
 		p.apps = nil
 		return explain(err)
 	}
-	return nil
+	return p.waitGone(pid)
 }
+
+// waitGone waits until the process is not there any more: iOS gave a link opened 10 ms after the
+// kill to the app that was going, and it was lost.
+func (p *phone) waitGone(pid uint64) error {
+	info, err := instruments.NewDeviceInfoService(p.remote)
+	if err != nil {
+		return explain(err)
+	}
+	defer info.Close()
+	for end := time.Now().Add(goneTimeout); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		running, err := info.ProcessList()
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(running, func(r instruments.ProcessInfo) bool { return r.Pid == pid }) {
+			return nil
+		}
+	}
+	return fmt.Errorf("iOS did not end process %d within %v", pid, goneTimeout)
+}
+
+const goneTimeout = 5 * time.Second
 
 // findPid looks for an app this run did not launch. 0: it does not run.
 func (p *phone) findPid(bundle string) (uint64, error) {
