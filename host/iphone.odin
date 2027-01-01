@@ -323,8 +323,9 @@ iphone_launch :: proc(r: ^Runner, app: string, d: Launch_App, perms: []Env_Pair,
 		append(&list, ..fast)
 		env["FEATUREFLAGS_ENABLED"] = "UIKit/UIPreferences"
 	}
+	// Just reinstalled, the app is not running: asked to end it all the same, iOS took 2 s more.
 	if animations == .Off do iphone_cannot(r, "--animations off. Reduce Motion is the phone's own setting: animations ran as with --animations fast")
-	if _, e := iphone_ask(r.dev, {op = "launch", bundle = app, args = list[:], env = env, kill = d.stop_app}); e != "" {
+	if _, e := iphone_ask(r.dev, {op = "launch", bundle = app, args = list[:], env = env, kill = d.stop_app && !d.clear_state}); e != "" {
 		return fmt.aprintf("could not launch %s: %s", app, e, allocator = r.alloc)
 	}
 	debug_step(r, "launch", &t)
