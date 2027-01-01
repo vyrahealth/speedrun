@@ -2564,11 +2564,13 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 						time.sleep(100 * time.Millisecond)
 						continue
 					}
-					// Fork: a real iPhone: the list's end, as on Android below: back over it.
-					if r.dev.iphone != nil && !sideways && el < 0 && could_go {
+					// Fork: a real iPhone: the list's end, as on Android below: back over it. Also for an
+					// element left showing in part at the edge the list came from: no drag this way
+					// brings in the rest.
+					if r.dev.iphone != nil && !sideways && !shown && could_go {
 						ey = r.h_px - ey
 						dir = .Down if dir == .Up else .Up
-						note(r, "the list's end, and nothing found: going back over it")
+						note(r, "the list's end, and the element not shown%s: going back over it", "" if el < 0 else " whole")
 					}
 				}
 				if r.dev.iphone != nil && !still do could_go = true // Fork
