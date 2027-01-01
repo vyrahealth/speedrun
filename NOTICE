@@ -23,4 +23,5 @@ It includes third-party software, each under its own license (their texts: `spee
 - Fork: how links are opened, and that views of another process report frames in their own
   coordinates, were learned from WebDriverAgent (BSD License, https://github.com/appium/WebDriverAgent)
   and maestro-runner (Apache License 2.0, https://github.com/devicelab-dev/maestro-runner). No code
-  of theirs is included.
+  of theirs is included. The staged installs (iphone/install.go) are adapted from our own patch to
+  maestro-runner.

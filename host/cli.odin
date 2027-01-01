@@ -86,7 +86,9 @@ read_env_file :: proc(path: string, env: ^[dynamic]Env_Pair) -> bool {
 			fmt.eprintf("%s: line %d is not KEY=VALUE\n", path, i + 1)
 			return false
 		}
-		append(env, Env_Pair{k, v})
+		v = strings.trim_space(v)
+		if len(v) >= 2 && v[0] == '"' && v[len(v) - 1] == '"' do v = v[1:len(v) - 1]
+		append(env, Env_Pair{strings.trim_space(k), v})
 	}
 	return true
 }

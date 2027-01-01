@@ -48,6 +48,11 @@ jobs:
           tar -xzf "$RUNNER_TEMP/odin.tar.gz" -C "$RUNNER_TEMP"
           dirname "$(find "$RUNNER_TEMP" -maxdepth 3 -name odin -type f | head -1)" >> "$GITHUB_PATH"
 
+      - name: Check the computer's side compiles
+        run: |
+          mkdir -p agent/android/app/build host/image/build && sed -n '/This software is available under 2 licenses/,$p' host/image/stb_image.h > host/image/build/LICENSE.txt
+          odin check host -define:ANDROID_AGENT=false
+
       - name: Build and package
         run: |
           export SPEEDRUN_VERSION="$(git describe --tags --match 'v*' --long)"

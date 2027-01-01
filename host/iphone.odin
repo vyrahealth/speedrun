@@ -83,7 +83,8 @@ iphone_id :: proc(s: string) -> bool {
 
 // The iPhones on USB (temp allocator). None when the bridge is not there: err says so.
 iphones :: proc() -> (found: []Simulator, err: string) {
-	bridge := iphone_bridge() or_return
+	bridge, berr := iphone_bridge()
+	if berr != "" do return nil, berr
 	state, out, stderr, perr := os.process_exec({command = {bridge, "list"}}, context.temp_allocator)
 	if perr != nil do return nil, fmt.tprintf("could not run %s: %v", bridge, perr)
 	if !state.exited || state.exit_code != 0 do return nil, strings.trim_space(string(stderr))
