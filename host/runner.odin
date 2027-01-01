@@ -2816,6 +2816,29 @@ swipe_points :: proc(r: ^Runner, x1, y1, x2, y2, duration: i32, settle_ms: Maybe
 	touch_taken(r, res, x1, y1) or_return
 	settle(r, settle_ms) or_return
 	r.drag_ended = time.tick_now()
+	return still_after_swipe(r)
+}
+
+// Fork: Android: after a swipe the screen has to stay the same for SWIPE_STILL_MS (at most
+// SWIPE_STILL_MAX_MS are spent on it). A list can come to rest in steps the settle does not see: a wheel
+// turned, stood still, and said its new value 120 ms later. Read in between it had not turned yet, and
+// the flow swiped once too often.
+SWIPE_STILL_MS :: 400
+SWIPE_STILL_MAX_MS :: 2000
+
+@(private = "file")
+still_after_swipe :: proc(r: ^Runner) -> Err {
+	if r.dev.platform != .Android do return nil
+	start := time.tick_now()
+	since := start
+	if !read_screen(r) do return AGENT_LOST
+	last := r.h.hash
+	for time.tick_since(since) < SWIPE_STILL_MS * time.Millisecond && time.tick_since(start) < SWIPE_STILL_MAX_MS * time.Millisecond {
+		time.sleep(30 * time.Millisecond)
+		if !read_screen(r) do return AGENT_LOST
+		if r.h.hash != last do last, since = r.h.hash, time.tick_now()
+	}
+	if since != start do note(r, "the screen still changed %.0f ms after the swipe had settled", time.duration_milliseconds(time.tick_diff(start, since)))
 	return nil
 }
 

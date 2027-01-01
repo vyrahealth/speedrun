@@ -20,6 +20,8 @@ Changed files carry a `Fork:` comment where they differ.
   cache. One that changes without an accessibility event kept its old state.
 - `Agent.kt`: a swipe's last MOVE no longer comes together with its lift, as in `adb shell input
   swipe`. On an Android 13 phone a page swiped one way could fling back the other.
+- `host/runner.odin`: on Android a swipe ends once the screen has stayed the same for 0.4 s, after 2 s
+  at most. A wheel said its new value a moment after it had stopped, and was read in between.
 - `host/runner.odin`, `host/js.odin`, `host/js/prelude.js`: a pattern with a look-ahead or
   look-behind is matched by the built-in JavaScript engine. It used to be refused.
 - `host/runner.odin`: on Android `scrollUntilVisible` that reached the list's end without finding the
