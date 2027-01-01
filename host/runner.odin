@@ -93,6 +93,7 @@ Runner :: struct {
 	taps_n:               int,
 	field_tapped:         time.Tick, // Fork: Android: when a text field was, until the next tap (at_rest)
 	drag_ended:           time.Tick, // Fork: Android: when the last drag did, until a tap (rest_after_drag)
+	opened:               time.Tick, // Fork: when the last tap, link, launch or Back went out (OPEN_WAIT_MS)
 	c:                    ^Conn,
 	dev:                  ^Device, // platform, simulator (iOS app control goes through simctl)
 	alloc:                mem.Allocator, // the run's lifetime
@@ -578,6 +579,7 @@ pay_due :: proc(r: ^Runner) -> Err {
 		}
 		debug_step(r, "app ready", &t)
 		r.launch_due = "" // kept until here: a command run again after a lost connection waits
+		r.opened = time.tick_now()
 		if !ready && r.dev.platform == .Web do return fmt.aprintf("%s did not load within %d s", app, APP_READY_TIMEOUT_MS / 1000, allocator = r.alloc)
 		if !ready do return fmt.aprintf("%s did not come to the foreground", app, allocator = r.alloc)
 		// Android: with the app's window up, a screen unchanged since the launch was the
@@ -711,6 +713,7 @@ exec :: proc(r: ^Runner, c: ^Cmd) -> (mutating: bool, err: Err) {
 		case .Back:
 			if r.dev.platform == .IOS do return true, nil // no back key: a no-op
 			if _, ok := op_key(r.c, KEYCODE_BACK); !ok do return true, AGENT_LOST
+			r.opened = time.tick_now()
 			return true, settle(r)
 		case .Hide_Keyboard:
 			if r.dev.platform == .IOS do return true, ios_hide_keyboard(r)
@@ -772,6 +775,7 @@ exec :: proc(r: ^Runner, c: ^Cmd) -> (mutating: bool, err: Err) {
 		}
 		if !op_mark(r.c) do return true, AGENT_LOST
 		android_open_link(r, link, browser)
+		r.opened = time.tick_now()
 		settle(r) or_return
 		if d.auto_verify do auto_verify(r, eval(r, d.app_id) or_return) or_return
 		return true, nil
@@ -1269,6 +1273,7 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 			}
 		}
 		tapped_at := time.tick_now()
+		r.opened = tapped_at
 		if on_field do r.field_tapped = tapped_at
 		res := settle_status(r, d.settle_ms) or_return
 		status := res.status
@@ -1547,6 +1552,12 @@ DRAG_REST_MS :: 500
 
 // Fork: Android: how long scrollUntilVisible waits at a list's end for more to load.
 END_WAIT_MS :: 1500
+
+// Fork: Android: how long after the tap (link, launch, Back) before it scrollUntilVisible looks for the
+// element before its first drag. The screen that opened may still be loading, which shows nowhere in
+// the tree: a chat dragged 0.2 s after it opened was off its bottom when its messages came in, and the
+// reply under the one looked for stayed below the screen.
+OPEN_WAIT_MS :: 2000
 
 @(private = "file")
 rest_after_drag :: proc(r: ^Runner) {
@@ -2586,7 +2597,11 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 			settle(r, d.settle_ms, no_change_ms = 0) or_return
 			moving = false
 		}
-		el, found, ferr := try_find(r, d.sel, 0)
+		look: i64 = 0
+		if r.dev.platform == .Android && !sideways && swiped == {} && r.opened != {} {
+			look = min(OPEN_WAIT_MS - i64(time.duration_milliseconds(time.tick_since(r.opened))), (end - time.tick_now()._nsec) / 1_000_000)
+		}
+		el, found, ferr := try_find(r, d.sel, max(look, 0))
 		if ferr != nil do return ferr
 		if sideways && n_lines == 0 {
 			lines, n_lines = side_lines(r, d.sel, dir)
