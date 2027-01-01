@@ -14,6 +14,7 @@
 		5D0000000000000000000105 /* Input.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D0000000000000000000205 /* Input.swift */; };
 		5D0000000000000000000106 /* Settle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D0000000000000000000206 /* Settle.swift */; };
 		5D0000000000000000000107 /* Spike.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D0000000000000000000207 /* Spike.swift */; };
+		5D0000000000000000000108 /* Iphone.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D0000000000000000000208 /* Iphone.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -24,6 +25,7 @@
 		5D0000000000000000000205 /* Input.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Input.swift; sourceTree = "<group>"; };
 		5D0000000000000000000206 /* Settle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settle.swift; sourceTree = "<group>"; };
 		5D0000000000000000000207 /* Spike.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Spike.swift; sourceTree = "<group>"; };
+		5D0000000000000000000208 /* Iphone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Iphone.swift; sourceTree = "<group>"; };
 		5D0000000000000000000301 /* SpeedrunAgentUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SpeedrunAgentUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -56,6 +58,7 @@
 				5D0000000000000000000205 /* Input.swift */,
 				5D0000000000000000000206 /* Settle.swift */,
 				5D0000000000000000000207 /* Spike.swift */,
+				5D0000000000000000000208 /* Iphone.swift */,
 			);
 			path = SpeedrunAgentUITests;
 			sourceTree = "<group>";
@@ -127,6 +130,7 @@
 				5D0000000000000000000105 /* Input.swift in Sources */,
 				5D0000000000000000000106 /* Settle.swift in Sources */,
 				5D0000000000000000000107 /* Spike.swift in Sources */,
+				5D0000000000000000000108 /* Iphone.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

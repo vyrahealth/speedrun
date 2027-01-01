@@ -41,6 +41,10 @@
 //  16 INFO                                  -> str simulator udid, str description, str build
 //        description: "<model> - iOS <version> - <udid>"
 //        build = SPEEDRUN_BUILD as given at launch: the host restarts a runner of another build
+//  28 STEADY i32 index, i32 gap_ms, i32 timeout_ms, i32 keyboard_ms -> u8 status, u32 waited_us
+//        (Fork) whether a node of the last SCREEN response holds still (Iphone.swift)
+//  30 OPEN_URL str link                     -> str problem ("" when iOS took it)
+//        (Fork) a link opened by its app, on a real iPhone (a simulator: `simctl openurl`)
 // Measurement ops from the spike (Spike.swift; agent/ios/README.md):
 //  40 APP    str bundle_id                  -> u8 state               (target of 41-43)
 //  41 SNAP   u8 mode                        -> u32 count, u32 snapshot_us, u32 walk_us, count * node

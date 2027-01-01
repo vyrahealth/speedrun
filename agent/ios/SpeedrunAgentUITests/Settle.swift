@@ -75,7 +75,12 @@ final class Settle {
             signatures += 1
             let now = DispatchTime.now().uptimeNanoseconds
             if !changed && sig != before { changed = true }
-            if changed {
+            // Fork: a real iPhone: the keyboard goes and comes back after keys.
+            if input.keyboard.pending(top: screen.keyboardTop, focused: screen.fieldFocused, confirmed: try Private.pendingConfirmed()) {
+                previous = sig
+                doneAt = now
+                Thread.sleep(forTimeInterval: Double(Self.pollMs) / 1000)
+            } else if changed {
                 if sig == previous, try Private.pendingConfirmed(), !jsBusy(now) {
                     status = 0
                     break

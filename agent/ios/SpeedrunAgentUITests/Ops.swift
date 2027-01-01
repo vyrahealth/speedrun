@@ -23,7 +23,7 @@ final class Ops {
             let x = try conn.readI32(), y = try conn.readI32()
             try input.tap(x: x, y: y, out: &out)
         case 4: // KEY
-            try input.key(try conn.readI32(), out: &out)
+            try input.key(try conn.readI32(), screen: screen, out: &out)
         case 5: // SETTLE
             let quiet = try conn.readI32(), noChange = try conn.readI32(), timeout = try conn.readI32()
             try onMain { try settle.run(quietMs: Int(quiet), noChangeMs: Int(noChange), timeoutMs: Int(timeout), out: &out) }
@@ -77,12 +77,14 @@ final class Ops {
         case 16: // INFO
             let env = ProcessInfo.processInfo.environment
             // A simulator's description: "<model> - iOS <version> - <udid>".
-            let udid = env["SIMULATOR_UDID"] ?? ""
+            var udid = env["SIMULATOR_UDID"] ?? ""
             var parts = [env["SIMULATOR_DEVICE_NAME"] ?? "iOS simulator"]
             if let version = env["SIMULATOR_RUNTIME_VERSION"] { parts.append("iOS \(version)") }
             parts.append(udid)
+            var description = parts.joined(separator: " - ")
+            if RealPhone.on { (udid, description) = RealPhone.info() } // Fork
             out.str(udid)
-            out.str(parts.joined(separator: " - "))
+            out.str(description)
             out.str(env["SPEEDRUN_BUILD"] ?? "")
         case 24: // HIT
             let x = try conn.readI32(), y = try conn.readI32()
@@ -90,6 +92,18 @@ final class Ops {
             out.i32(index)
             let r = pxRect(frame)
             out.i32(r.l); out.i32(r.t); out.i32(r.r); out.i32(r.b)
+        case 28: // STEADY (Fork)
+            let index = try conn.readI32(), gap = try conn.readI32(), timeout = try conn.readI32()
+            _ = try conn.readI32() // keyboard_ms: Android's
+            let t = DispatchTime.now().uptimeNanoseconds
+            out.u8(onMain { screen.steady(index: Int(index), gapMs: Int(gap), timeoutMs: Int(timeout)) })
+            out.u32(micros(since: t))
+        case 30: // OPEN_URL (Fork)
+            let link = try conn.readStr()
+            input.mark()
+            var problem = ""
+            do { try RealPhone.open(link) } catch { problem = (error as? AgentError)?.message ?? "\(error)" }
+            out.str(problem)
         case 40...53:
             try spike.handle(op: op, conn: conn, out: &out)
         default:

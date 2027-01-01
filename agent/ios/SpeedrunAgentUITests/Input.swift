@@ -42,10 +42,13 @@ final class Input {
     /// The last TYPE found a field with keyboard focus, or the keyboard up (a React Native field
     /// grouped with its label reports no focus): false, the keys went to whatever had it.
     private(set) var typedIntoFocus = true
+    let keyboard = KeyboardReturn() // Fork
+    private var focusReported = false // Fork: the last typing's field said it had the focus
 
     func mark() {
         lastActionNs = DispatchTime.now().uptimeNanoseconds
         lastWasSwipe = false
+        keyboard.clear() // Fork
     }
 
     func tap(x: Int32, y: Int32, holdMs: Int32 = tapHoldMs, out: inout Writer) throws {
@@ -125,6 +128,7 @@ final class Input {
     /// confirmed them (~200 ms after the last), checking the screen meanwhile.
     func type(_ text: String, screen: Screen, out: inout Writer) throws {
         let typed = try type(text, screen: screen, firstRate: 30, restRate: Self.charactersPerSecond, waitCapMs: Self.firstCharacterWaitMs)
+        if typed { keyboard.typed(focusKnown: focusReported) } // Fork
         Self.action(inject: typed ? micros(since: lastActionNs) : 0, path: typed ? Self.injectPath : Self.injectNone, out: &out)
     }
 
@@ -133,6 +137,7 @@ final class Input {
     @discardableResult
     func type(_ text: String, screen: Screen, firstRate: Int, restRate: Int, waitCapMs: Int) throws -> Bool {
         let field = onMain { Self.focusedField(screen) }
+        focusReported = field != nil // Fork
         if field != nil {
             typedIntoFocus = true
         } else {
@@ -296,7 +301,7 @@ final class Input {
     }
 
     /// Android key codes, mapped to iOS keys; other keys (back included) do nothing on iOS.
-    func key(_ code: Int32, out: inout Writer) throws {
+    func key(_ code: Int32, screen: Screen, out: inout Writer) throws {
         try Private.confirmPending()
         mark()
         let t = DispatchTime.now().uptimeNanoseconds
@@ -307,6 +312,7 @@ final class Input {
         case 26: try onMain { try Private.pressLock() } // POWER: lock
         default: break
         }
+        if code == 66 || code == 67 { keyboard.typed(focusKnown: screen.fieldFocused) } // Fork
         Self.action(inject: micros(since: t), out: &out)
     }
 

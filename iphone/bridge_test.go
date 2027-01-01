@@ -1,0 +1,100 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/binary"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.app</string></dict></plist>`
+
+func ipa(t *testing.T, files ...string) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "app.ipa")
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for _, name := range append([]string{"Payload/A.app/Info.plist"}, files...) {
+		w, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasSuffix(name, "Info.plist") {
+			_, _ = w.Write([]byte(infoPlist))
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, b.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+func TestReadHelper(t *testing.T) {
+	h, err := readHelper(ipa(t, "Payload/A.app/PlugIns/T.xctest/Info.plist"))
+	if err != nil || h.bundle != "com.example.app" || h.xctest != "T.xctest" || len(h.sum) != 64 {
+		t.Fatalf("got %+v, %v", h, err)
+	}
+	if _, err := readHelper(ipa(t)); err == nil || !strings.Contains(err.Error(), "is not speedrun's helper") {
+		t.Fatalf("an app without a test bundle was taken: %v", err)
+	}
+	if _, err := readHelper(""); err == nil || !strings.Contains(err.Error(), "build-iphone.sh") {
+		t.Fatalf("no file: %v", err)
+	}
+}
+
+func TestReadApp(t *testing.T) {
+	id, flutter, err := readApp(ipa(t, "Payload/A.app/Frameworks/Flutter.framework/Flutter"))
+	if err != nil || id != "com.example.app" || !flutter {
+		t.Fatalf("got %q %v %v", id, flutter, err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Info.plist"), []byte(infoPlist), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if id, flutter, err = readApp(dir); err != nil || id != "com.example.app" || flutter {
+		t.Fatalf("an .app folder: %q %v %v", id, flutter, err)
+	}
+}
+
+func TestProgress(t *testing.T) {
+	if done, err := progress(map[string]any{"Status": "CreatingContainer", "PercentComplete": 20}); done || err != nil {
+		t.Fatal(done, err)
+	}
+	if done, err := progress(map[string]any{"Status": "Complete"}); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	_, err := progress(map[string]any{"Error": "ApplicationVerificationFailed", "ErrorDescription": "no profile"})
+	if err == nil || err.Error() != "ApplicationVerificationFailed: no profile" {
+		t.Fatal(err)
+	}
+}
+
+func TestRequests(t *testing.T) {
+	body := `{"op":"launch","bundle":"com.example.app","args":["-a","1"],"env":{"K":"v"},"kill":true}`
+	wire := append(binary.BigEndian.AppendUint32(nil, uint32(len(body))), body...)
+	q, err := readRequest(bytes.NewReader(wire))
+	if err != nil || q.Op != "launch" || q.Args[1] != "1" || q.Env["K"] != "v" || !q.Kill {
+		t.Fatalf("got %+v, %v", q, err)
+	}
+	if _, err := readRequest(bytes.NewReader(wire[:10])); err == nil {
+		t.Fatal("a cut request was taken")
+	}
+	if _, err := readRequest(bytes.NewReader([]byte{0xff, 0xff, 0xff, 0xff})); err == nil || err.Error() != "request too long" {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := writeReply(&b, reply{Error: "no"}); err != nil || int(binary.BigEndian.Uint32(b.Bytes())) != b.Len()-4 {
+		t.Fatal(err, b.Len())
+	}
+	if a := (&phone{pids: map[string]uint64{}}).do(request{Op: "fly"}); a.Error == "" {
+		t.Fatal("an unknown command passed")
+	}
+}

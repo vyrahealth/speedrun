@@ -56,6 +56,11 @@ final class Screen {
     private var statusBars = (nodes: Writer(), count: UInt32(0), at: UInt64(0), elements: [NSObject?]())
     /// The accessibility element of each node of the last SCREEN response, in its order (HIT).
     private var lastElements: [NSObject?] = []
+    // Fork: a real iPhone: the app's frames as XCTest gave them, for the last walk, SETTLE's last
+    // snapshot and the last SCREEN response (steady), and what the last walk saw of the keyboard.
+    private var walked: [CGRect] = [], settledFrames: [CGRect] = [], lastFramesRead: [CGRect] = []
+    private(set) var keyboardTop: Int32?
+    private(set) var fieldFocused = false
     /// A hashed node of a walk: identity (what it is and says), frame, and where its flags byte is.
     struct Mark { var id: Int; var frame: SIMD4<Int32>; var flagsAt: Int }
     private static let restlessNs: UInt64 = 500_000_000
@@ -91,12 +96,15 @@ final class Screen {
             nodes = settled.nodes
             count = settled.count
             elements = settled.elements
+            lastFramesRead = settledFrames // Fork
             settled.at = 0 // once
         } else {
             let snapshot = try snapshotForeground()
             Private.uiLandscape = snapshot.frame.width > snapshot.frame.height
             var marks: [Mark] = []
+            walkStarts() // Fork
             walk(snapshot, depth: 0, into: &nodes, count: &count, marks: &marks, elements: &elements)
+            lastFramesRead = walked // Fork
             lastSignature = digest(marks, nodes: &nodes)
             changed = settledSignature != nil && lastSignature != settledSignature
         }
@@ -123,7 +131,9 @@ final class Screen {
         var elements: [NSObject?] = []
         let snapshot = try snapshotForeground()
         Private.uiLandscape = snapshot.frame.width > snapshot.frame.height
+        walkStarts() // Fork
         walk(snapshot, depth: 0, into: &nodes, count: &count, marks: &marks, elements: &elements)
+        settledFrames = walked // Fork
         let sig = digest(marks, nodes: &nodes)
         lastSignature = sig
         settled = (nodes, count, DispatchTime.now().uptimeNanoseconds, elements)
@@ -381,17 +391,37 @@ final class Screen {
 
     private static let accessibilityElementSel = NSSelectorFromString("accessibilityElement")
 
+    // Fork: before the app's walk.
+    private func walkStarts() {
+        walked.removeAll(keepingCapacity: true)
+        keyboardTop = nil
+        fieldFocused = false
+    }
+
+    // Fork: the element of the last SCREEN response's node, and its frame as that read had it.
+    func readNode(_ index: Int) -> (element: NSObject, frame: (l: Int32, t: Int32, r: Int32, b: Int32))? {
+        guard index >= 0, index < lastFramesRead.count, index < lastElements.count, let e = lastElements[index] else { return nil }
+        return (e, pxRect(lastFramesRead[index]))
+    }
+
+    // Fork: shift: where the space a view hosted by another process draws in starts (HostedView).
     private func walk(_ s: XCUIElementSnapshot, depth: Int, into w: inout Writer, count: inout UInt32, marks: inout [Mark],
-                      elements: inout [NSObject?], hashed: Bool = true) {
+                      elements: inout [NSObject?], hashed: Bool = true, shift: CGPoint = .zero, inWeb: Bool = false) {
         let value = s.value as? String ?? ""
         let text = s.title.isEmpty ? value : s.title
         let checkable = s.elementType == .checkBox || s.elementType == .switch || s.elementType == .toggle
         var flags: UInt8 = 32 // visible
         if s.isEnabled { flags |= 2 }
-        if s.hasFocus || Self.keyboardFocused(s) { flags |= 4 }
+        let focused = s.hasFocus || Self.keyboardFocused(s)
+        if focused { flags |= 4 }
         if (checkable && value == "1") || Self.spelledChecked(value) { flags |= 16 }
         if s.isSelected { flags |= 64 }
-        let (l, t, rr, b) = pxRect(s.frame)
+        let (l, t, rr, b) = pxRect(s.frame.offsetBy(dx: shift.x, dy: shift.y)) // Fork: shift
+        if RealPhone.on { // Fork
+            walked.append(s.frame)
+            if focused { fieldFocused = true }
+            if s.elementType == .keyboard, CGFloat(t) < UIScreen.main.bounds.height - 60 { keyboardTop = min(keyboardTop ?? t, t) }
+        }
 
         w.u16(UInt16(min(depth, 0xffff)))
         w.i32(l); w.i32(t); w.i32(rr); w.i32(b)
@@ -411,7 +441,12 @@ final class Screen {
             marks.append(Mark(id: id.finalize(), frame: SIMD4(l, t, rr, b), flagsAt: flagsAt))
         }
 
-        for c in s.children { walk(c, depth: depth + 1, into: &w, count: &count, marks: &marks, elements: &elements, hashed: hashed) }
+        let web = inWeb || s.elementType == .webView
+        for c in s.children {
+            let space = RealPhone.on && !web && HostedView.starts(c.frame, in: s.frame) // Fork
+            walk(c, depth: depth + 1, into: &w, count: &count, marks: &marks, elements: &elements, hashed: hashed,
+                 shift: space ? CGPoint(x: s.frame.minX + shift.x, y: s.frame.minY + shift.y) : shift, inWeb: web)
+        }
     }
 
     /// HIT: the node of the last SCREEN response that a touch at the point reaches, as XCTest's
