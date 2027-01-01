@@ -2853,8 +2853,11 @@ swipe_points :: proc(r: ^Runner, x1, y1, x2, y2, duration: i32, settle_ms: Maybe
 	if !ok do return AGENT_LOST
 	if res.moves > 0 do note(r, "the swipe played out in %d ms (%d asked): %d moves, at most %d ms apart", res.gesture_ms, duration, res.moves, res.gap_ms)
 	touch_taken(r, res, x1, y1) or_return
-	settle(r, settle_ms) or_return
+	limit := settle_ms
+	if _, own := settle_ms.?; !own && r.dev.iphone != nil do limit = int(duration) + IPHONE_SWIPE_SETTLE_MS // Fork
+	settled := settle_status(r, limit) or_return
 	r.drag_ended = time.tick_now()
+	if r.dev.iphone != nil && settled.status == .Timeout do return nil // Fork: it moves on: no rest to wait for
 	// Not for a swipe with a settle time of its own (waitToSettleTimeoutMs): it asked not to wait.
 	if _, own := settle_ms.?; !own do still_after_swipe(r)
 	return nil
@@ -2865,6 +2868,10 @@ swipe_points :: proc(r: ^Runner, x1, y1, x2, y2, duration: i32, settle_ms: Maybe
 // turned, stood still, and said its new value 120 ms later. Read in between it had not turned yet, and
 // the flow swiped once too often.
 SWIPE_STILL_MS :: 400
+// Fork: a real iPhone: how long after a swipe its content is waited for. A ruler flung over hundreds of
+// values rolled for 10 s and more, and a flow that flings it six times on purpose took a minute longer.
+// Maestro waits 3 s as well.
+IPHONE_SWIPE_SETTLE_MS :: 3000
 SWIPE_STILL_MAX_MS :: 2000
 
 @(private = "file")
