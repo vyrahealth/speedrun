@@ -138,6 +138,8 @@ Runner :: struct {
 	notifications:        string, // iOS: "allow" or "deny" answers the notification alert (system.odin)
 	settle_due:           bool, // a change's settle put off until a command needs the screen
 	launch_due:           string, // the app launched, its UI not waited for yet (exec)
+	launched_settle:      bool, // Fork: settle_due is a launched app's (pay_due)
+	launch_seen:          bool, // Fork: and a check has found its element since (condition_met)
 	long_press_ms:        i32, // how long longPressOn holds (long_press_ms proc), 0 until known
 	condition_ms:         i64, // how long a `when:` waits (condition_timeout proc), 0 until known
 	reconnects:           int, // the agent's connection lost and made again (run_list)
@@ -562,9 +564,13 @@ reconnect :: proc(r: ^Runner) -> bool {
 // ---- commands -------------------------------------------------------------------------
 
 // The waits put off (exec): the launched app's UI, then a settle.
-pay_due :: proc(r: ^Runner) -> Err {
+// Fork: `look` leaves the settle due: a check that something shows looks for it on the screen as it
+// comes up (exec), and the first command that touches the screen waits for it to rest.
+pay_due :: proc(r: ^Runner, look := false, link := false) -> Err {
+	no_settle := false
 	if !r.settle_due && r.launch_due == "" do return nil
 	no_change := i32(SETTLE_NO_CHANGE_MS)
+	if r.launched_settle do no_change = 0
 	if app := r.launch_due; app != "" {
 		t := time.tick_now()
 		// Android: in slices, each followed by a read, which answers an error dialog hiding
@@ -585,9 +591,29 @@ pay_due :: proc(r: ^Runner) -> Err {
 		// Android: with the app's window up, a screen unchanged since the launch was the
 		// app's already (stopApp: false), with nothing to wait for.
 		if r.dev.platform != .IOS do no_change = 0
+		r.settle_due, r.launched_settle, r.launch_seen = true, no_change == 0, false
 	}
-	r.settle_due = false
+	if look && r.launched_settle do return nil
+	// A link reaches the app whatever is moving on its screen, once it has drawn one.
+	if link && r.launched_settle && r.launch_seen do no_settle = true
+	r.settle_due, r.launched_settle = false, false
+	if no_settle do return nil
 	return settle(r, no_change_ms = no_change)
+}
+
+@(private = "file")
+is_link :: proc(r: ^Runner, c: ^Cmd) -> bool {
+	_, ok := c.data.(Open_Link)
+	return ok && r.dev.platform == .Android
+}
+
+// Fork: Android: a check that an element shows, and nothing else. It needs no screen at rest: a first
+// screen whose animation never ends (a welcome page) took 4 s to be called settled, the element in
+// sight since the start.
+@(private = "file")
+only_looks :: proc(r: ^Runner, c: ^Cmd) -> bool {
+	a, is_assert := c.data.(Assert)
+	return is_assert && r.dev.platform == .Android && a.cond.visible != nil && a.cond.not_visible == nil
 }
 
 // Executes one command. `mutating` = it may have changed the screen (the lookup timeout
@@ -605,7 +631,7 @@ exec :: proc(r: ^Runner, c: ^Cmd) -> (mutating: bool, err: Err) {
 		case Launch_App, App_Cmd, Tap, Assert, Input_Text, Erase_Text, Key_Press, Navigate,
 		     Scroll_Until, Swipe, Wait_Animation, Open_Link, Screenshot, Copy_Text, Paste_Text,
 		     Input_Random, Set_Orientation, Assert_Screenshot:
-			pay_due(r) or_return
+			pay_due(r, only_looks(r, c), is_link(r, c)) or_return
 		}
 	}
 	switch d in c.data {
@@ -2907,7 +2933,12 @@ condition_met :: proc(r: ^Runner, cond: Condition, optional: bool, timeout: i64,
 		if f, ok := strconv.parse_f64(v); ok && f == 0 do return false, nil
 	}
 	limit := timeout if timeout >= 0 else condition_timeout(r)
-	if cond.visible != nil {
+	if cond.visible != nil && r.settle_due && r.launched_settle {
+		// Fork: the first screen after a start, its settle still due (pay_due): in sight is enough.
+		_, found := try_find(r, cond.visible, max(adjusted(r, limit), min(floor, limit))) or_return
+		if !found do return false, nil
+		r.launch_seen = true
+	} else if cond.visible != nil {
 		i, found := try_find(r, cond.visible, 0) or_return
 		if found && r.h.unsettled && !untouched(r, i) {
 			settle(r, no_change_ms = 0) or_return // as find_element
