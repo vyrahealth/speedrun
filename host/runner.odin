@@ -2558,7 +2558,14 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 						time.sleep(100 * time.Millisecond)
 						continue
 					}
+					// Fork: a real iPhone: the list's end, as on Android below: back over it.
+					if r.dev.iphone != nil && !sideways && el < 0 && could_go {
+						ey = r.h_px - ey
+						dir = .Down if dir == .Up else .Up
+						note(r, "the list's end, and nothing found: going back over it")
+					}
 				}
+				if r.dev.iphone != nil && !still do could_go = true // Fork
 				stalled = {}
 				// Up and down, the start is placed again, from the screen's center, on the
 				// screen as it is now: placed on a dialog's window while it closed (the app's
@@ -2625,7 +2632,7 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 		}
 		el, found, ferr := try_find(r, d.sel, 0)
 		if ferr != nil do return ferr
-		if !found && r.dev.platform == .Android && !sideways && swiped == {} && r.opened != {} {
+		if !found && careful(r) && !sideways && swiped == {} && r.opened != {} {
 			look := OPEN_WAIT_MS - i64(time.duration_milliseconds(time.tick_since(r.opened)))
 			// At most half of a short timeout: the rest is for the drags.
 			look = min(look, (end - time.tick_now()._nsec) / 2_000_000)
