@@ -149,16 +149,25 @@ iphone_list_drag :: proc(t: ^testing.T) {
 		n.class, n.desc, n.left, n.top, n.right, n.bottom = class, desc, l, top, r, b
 		return n
 	}
+	begins :: proc(t: ^testing.T, nodes: []H_Node, y, to: i32, attempt: int, want: [2]i32, loc := #caller_location) {
+		list := [4]i32{nodes[0].left, nodes[0].top, nodes[0].right, nodes[0].bottom}
+		x, at := iphone_drag_begins(nodes, list, 200, y, to, attempt)
+		testing.expect_value(t, [2]i32{x, at}, want, loc)
+	}
 	list := box("ScrollView", "", 0, 100, 400, 800)
 	segments, card := box("ElementType37", "Sex", 20, 560, 380, 610), box("Button", "A meal", 20, 560, 380, 610)
-	testing.expect_value(t, iphone_off_controls({list, segments}, 200, 590, 100, 800), 622)
-	testing.expect_value(t, iphone_off_controls({list, segments}, 200, 500, 100, 800), 500)
-	testing.expect_value(t, iphone_off_controls({list, card}, 200, 590, 100, 800), 590) // a list moves under a button
-	testing.expect_value(t, iphone_off_controls({list, box("ElementType39", "", 0, 0, 400, 900)}, 200, 590, 100, 800), 590)
-	x, y := iphone_other_start({list, card}, 400, 900, 590)
-	testing.expect_value(t, [2]i32{x, y}, [2]i32{200, 622})
-	x, y = iphone_other_start({list, box("Button", "All", 20, 100, 380, 800)}, 400, 900, 590)
-	testing.expect_value(t, [2]i32{x, y}, [2]i32{10, 590})
+	begins(t, {list, segments}, 590, 90, 0, {200, 622})
+	begins(t, {list, segments}, 500, 90, 0, {200, 500})
+	begins(t, {list, card}, 590, 90, 0, {200, 590}) // a list moves under a button
+	begins(t, {list, box("ElementType39", "", 0, 0, 400, 900)}, 590, 90, 0, {200, 590}) // controls all over
+	// One that moved nothing: not from the same place again, and always inside the list.
+	begins(t, {list}, 590, 90, 1, {200, 542})
+	begins(t, {list}, 590, 90, 2, {10, 590})
+	begins(t, {list}, 590, 90, 3, {200, 590})
+	begins(t, {list, box("Button", "All", 20, 100, 380, 800)}, 590, 90, 1, {10, 590})
+	begins(t, {box("ScrollView", "", 16, 100, 384, 800), box("Button", "All", 16, 100, 384, 800)}, 590, 90, 1, {26, 590})
+	// A date picker fills a short sheet's list: below it a drag down would have no way left to go.
+	begins(t, {box("ScrollView", "", 0, 600, 400, 844), box("ElementType51", "", 0, 600, 400, 790)}, 673, 760, 0, {200, 673})
 }
 
 // A group of rows nearly as high as its list is brought in whole; one that is higher is not tried.

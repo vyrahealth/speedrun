@@ -191,6 +191,9 @@ func (p *phone) startHelper() {
 				Device:             p.remote,
 				Listener:           listener,
 			})
+			if err != nil && ctx.Err() == nil {
+				err = withReason(err, func() error { return p.tryStart(p.helper.bundle) })
+			}
 			p.refused.Store(refusal(err))
 			return err
 		})
@@ -208,12 +211,44 @@ const (
 	verifyPause = 3 * time.Second
 )
 
+// withReason adds what iOS says when a start was refused. go-ios starts the helper through a service
+// whose answer it reads for a process id only: of a refusal it says that there was none. The service the
+// app is started with gives the reason, so the helper's app is started with it once, on its own.
+func withReason(err error, try func() error) error {
+	if !strings.Contains(err.Error(), "could not get pid") {
+		return err
+	}
+	if why := try(); why != nil {
+		return fmt.Errorf("%w: %w", err, why)
+	}
+	return err
+}
+
+// tryStart starts an app on a connection of its own and ends it at once: nil when iOS starts it.
+func (p *phone) tryStart(bundle string) error {
+	c, err := instruments.NewProcessControl(p.remote)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	pid, err := c.StartProcess(bundle, map[string]any{}, []any{}, map[string]any{"StartSuspendedKey": uint64(1), "KillExisting": uint64(1)})
+	if err != nil {
+		return err
+	}
+	return c.KillProcess(pid)
+}
+
+// refusal: iOS would not start an app because of who signed it. Not because the phone is locked: that
+// is refused in the same general words (RequestDenied), and waiting does not help.
 func refusal(err error) bool {
 	if err == nil {
 		return false
 	}
 	s := err.Error()
-	for _, words := range []string{"explicitly trusted", "RequestDenied", "invalid code signature"} {
+	if strings.Contains(s, "reason: Locked") || strings.Contains(s, "unlocked") {
+		return false
+	}
+	for _, words := range []string{"explicitly trusted", "RequestDenied", "reason: Security", "invalid code signature"} {
 		if strings.Contains(s, words) {
 			return true
 		}
@@ -401,6 +436,8 @@ func explain(err error) error {
 	switch {
 	case strings.Contains(s, "not available in RSD"), strings.Contains(s, "developer image"), strings.Contains(s, "InvalidService"):
 		return fmt.Errorf("%w\nThe iPhone has no developer disk image mounted: open it once in Xcode (Window, Devices), or run `ios image auto` from go-ios. A restart of the phone unmounts it", err)
+	case strings.Contains(s, "reason: Locked"), strings.Contains(s, "could not be, unlocked"):
+		return fmt.Errorf("%w\nThe iPhone is locked: unlock it, and take its passcode off for runs nobody watches", err)
 	case refusal(err):
 		return fmt.Errorf("%w\nThe iPhone does not trust who signed the app: Settings > General > VPN & Device Management, or the iPhone is offline and cannot ask Apple", err)
 	}

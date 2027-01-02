@@ -2502,6 +2502,7 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 	// covers after two is no cover: views a list shows through (a closed side drawer that
 	// accessibility still places on screen), and covers stop counting for this scroll.
 	clears := 0
+	attempt := 0 // Fork: a real iPhone: the drags that moved nothing before any had (iphone_place_drag)
 	// Fork: Android: the list could go on the way this scroll heads, and since when it is at that
 	// end (below); how the last drag ended (drag_over).
 	could_go: bool
@@ -2585,13 +2586,11 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 				// behind it left out of the read), every drag started there once it had gone,
 				// and nothing scrolled (issue #25).
 				if still && !sideways do cy, placed = r.h_px / 2, false
-				if !sideways && !placed do cy, placed = drag_start(r, cx, cy, dir)
-				// Fork: a real iPhone: nothing has moved in this scroll yet: what the drags began on may keep
-				// them for itself, so the next one begins elsewhere.
-				if r.dev.iphone != nil && still && !sideways && !could_go {
-					cx, cy = iphone_other_start(r.h.nodes[:], r.w, r.h_px, cy)
+				if r.dev.iphone != nil && !sideways { // Fork: placed anew for every drag, on the screen as it is now
+					if still && !could_go do attempt += 1
+					cx, cy, placed = iphone_place_drag(r, dir, ey, attempt)
 					ex = cx
-				}
+				} else if !sideways && !placed do cy, placed, _ = drag_start(r, cx, cy, dir)
 				// Fork: Android, up and down: this scroll took the list to the end it heads to,
 				// and the element is nowhere: wait there END_WAIT_MS for more to load, then go
 				// back over the list the other way, and so on until the timeout. A card that came
@@ -2668,7 +2667,10 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 			lines, n_lines = side_lines(r, d.sel, dir)
 			cx, cy, ex, ey = expand_values(lines[0])
 		}
-		if !sideways && !placed do cy, placed = drag_start(r, cx, cy, dir)
+		if r.dev.iphone != nil && !sideways { // Fork
+			cx, cy, placed = iphone_place_drag(r, dir, ey, attempt)
+			ex = cx
+		} else if !sideways && !placed do cy, placed, _ = drag_start(r, cx, cy, dir)
 		tx, ty := ex, ey // the drag: from the screen center (sideways: the line) towards the edge
 		if found {
 			n := r.h.nodes[el]
@@ -2732,15 +2734,14 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 // screen's center: from the center, the drag pulled the sheet's edge or the scrim behind it,
 // and nothing scrolled): the drag starts in the one nearest y, on Android a tenth of the way in
 // from its edge nearest y (as long a drag as one from the center).
-@(private = "file")
-drag_start :: proc(r: ^Runner, x, y: i32, dir: Swipe_Dir) -> (start: i32, placed: bool) {
+drag_start :: proc(r: ^Runner, x, y: i32, dir: Swipe_Dir) -> (start: i32, placed: bool, list: [4]i32) { // list (Fork): where it starts in, for a real iPhone
 	sv := -1
 	for k in r.h.order {
 		n := r.h.nodes[k]
 		if !scroll_container(n) || x < n.left || x >= n.right || y < n.top || y >= n.bottom do continue
 		if sv < 0 || n.depth > r.h.nodes[sv].depth do sv = k
 	}
-	if sv >= 0 && r.dev.platform != .IOS do return y, true
+	if sv >= 0 && r.dev.platform != .IOS do return y, true, {}
 	near := sv < 0
 	if near {
 		best: i32 = -1
@@ -2752,17 +2753,16 @@ drag_start :: proc(r: ^Runner, x, y: i32, dir: Swipe_Dir) -> (start: i32, placed
 			off := top - y if top > y else y - bottom
 			if sv < 0 || off < best do sv, best = k, off
 		}
-		if sv < 0 do return y, r.dev.platform != .IOS
+		if sv < 0 do return y, r.dev.platform != .IOS, {}
 	}
 	top, bottom := max(r.h.nodes[sv].top, 0), min(r.h.nodes[sv].bottom, r.h_px)
 	if r.dev.platform != .IOS {
 		margin := (bottom - top) / 10
-		return clamp(y, top + margin, bottom - margin), true
+		return clamp(y, top + margin, bottom - margin), true, {}
 	}
 	start = top + (bottom - top) * 7 / 10 if dir == .Up else top + (bottom - top) * 3 / 10
 	if !near && ((dir == .Up && start <= y) || (dir == .Down && start >= y)) do start = y
-	if r.dev.iphone != nil do start = iphone_off_controls(r.h.nodes[:], x, start, top, bottom) // Fork
-	return start, true
+	return start, true, {max(r.h.nodes[sv].left, 0), top, min(r.h.nodes[sv].right, r.w), bottom}
 }
 
 // What tells a drag's effect: on iOS the drag's scroll view (scroll_signature); on Android

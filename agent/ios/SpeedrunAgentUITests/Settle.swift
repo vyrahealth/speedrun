@@ -28,6 +28,8 @@ final class Settle {
     private static let jsWaitMaxNs: UInt64 = 2_000_000_000
     /// Longer than UIKit's transitions, the keyboard's and SpringBoard's (~0.5 s).
     private static let quiescenceCapS = 2.0
+    /// Fork: how far apart the two looks are that tell rolling content from content at rest.
+    private static let rollS = 0.1
 
     init(screen: Screen, input: Input) {
         self.screen = screen
@@ -63,7 +65,23 @@ final class Settle {
             return true
         }
 
-        while true {
+        // Fork: a real iPhone: content that rolls on after a swipe (a flung wheel) keeps the app's event
+        // loop busy, and XCTest's wait for that ends only once it has stopped, 16 to 20 s later,
+        // whatever limit it is given. So the screen is watched first, and XCTest asked once it holds still.
+        var rolling = RealPhone.on && input.lastWasSwipe
+        if rolling {
+            var last = try screen.signature()
+            while rolling && DispatchTime.now().uptimeNanoseconds < deadline {
+                Thread.sleep(forTimeInterval: Self.rollS)
+                let sig = try screen.signature()
+                signatures += 1
+                if sig == last { rolling = false }
+                last = sig
+            }
+            doneAt = DispatchTime.now().uptimeNanoseconds
+        }
+
+        while !rolling {
             let q = DispatchTime.now().uptimeNanoseconds
             let cap = min(Self.quiescenceCapS, max(Double(deadline &- min(q, deadline)) / 1e9, 0.1))
             try Private.waitForQuiescence(screen.foregroundApp(), animations: animations, timeout: cap)

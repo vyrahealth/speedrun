@@ -621,37 +621,59 @@ over_any :: proc(nodes: []H_Node, x, y: i32, which: proc(n: H_Node) -> bool) -> 
 	return false
 }
 
-// The height nearest y, inside the list's middle four fifths, at which (x, it) is on no such control: y
-// when there is none.
-iphone_off_controls :: proc(nodes: []H_Node, x, y, top, bottom: i32) -> i32 {
-	control :: proc(n: H_Node) -> bool { return keeps_drags(n.class) }
-	edge := (bottom - top) / 10
-	for off: i32 = 0; off < bottom - top; off += DRAG_CLEAR {
-		for at in ([2]i32{y - off, y + off}) {
-			if off > 0 && (at < top + edge || at > bottom - edge) do continue
-			if !over_any(nodes, x, at, control) do return at
-		}
+@(private = "file")
+pressable_row :: proc(n: H_Node) -> bool {
+	switch n.class {
+	case "StaticText", "Image", "Window", "Application", "ScrollView", "Table", "CollectionView", "ActivityIndicator", "StatusBar": return false
+	case "Other", "Group": return n.desc != "" && n.bottom - n.top < 300
 	}
-	return y
+	return true
 }
 
-// Another place for a drag that moved nothing: the height nearest y with nothing to press at it, at the
-// screen's center or else near its left edge (past iOS's own edge gestures). Lists leave a margin there,
-// and a view that keeps drags for itself seldom reaches into it.
-iphone_other_start :: proc(nodes: []H_Node, w, h, y: i32) -> (i32, i32) {
-	pressable :: proc(n: H_Node) -> bool {
-		switch n.class {
-		case "StaticText", "Image", "Window", "Application", "ScrollView", "Table", "CollectionView", "ActivityIndicator", "StatusBar": return false
-		case "Other", "Group": return n.desc != "" && n.bottom - n.top < 300
-		}
-		return true
-	}
-	for x in ([2]i32{w / 2, 10}) {
-		for off: i32 = 0; off < h / 6; off += DRAG_CLEAR {
-			for at in ([2]i32{y - off, y + off}) do if !over_any(nodes, x, at, pressable) do return x, at
+// The height nearest y at which a drag can begin at x: inside the list's middle four fifths, where no
+// node is of that kind, at least `apart` from y, and with most of the way to `to` left, in the same
+// direction. -1: none.
+@(private = "file")
+drag_height :: proc(nodes: []H_Node, list: [4]i32, x, y, to, apart: i32, kind: proc(n: H_Node) -> bool) -> i32 {
+	LONG :: 100 // a drag as long as this is worth making
+	edge := (list[3] - list[1]) / 10
+	for off := apart; off < list[3] - list[1]; off += DRAG_CLEAR {
+		for at in ([2]i32{y - off, y + off}) {
+			if at != y && (at < list[1] + edge || at > list[3] - edge) do continue
+			if (at > to) != (y > to) || abs(at - to) < min(abs(y - to), LONG) do continue
+			if !over_any(nodes, x, at, kind) do return at
 		}
 	}
-	return 10, y
+	return -1
+}
+
+// Where an up or down drag to the height `to` begins, when y is the usual height. On no control that
+// would keep it. attempt: how many drags have moved nothing before any did: what they began on may be a
+// view that keeps them and does not say so. So the second begins at another height, on nothing to
+// press, and the third at the list's left edge: lists leave a margin there. Then from the start again.
+iphone_drag_begins :: proc(nodes: []H_Node, list: [4]i32, x, y, to: i32, attempt: int) -> (i32, i32) {
+	OTHER :: 48
+	EDGE :: 10 // past iOS's own edge gestures
+	control :: proc(n: H_Node) -> bool { return keeps_drags(n.class) }
+	first := drag_height(nodes, list, x, y, to, 0, control)
+	if first < 0 do first = y
+	switch attempt % 3 {
+	case 1:
+		if at := drag_height(nodes, list, x, first, to, OTHER, pressable_row); at >= 0 do return x, at
+		return list[0] + EDGE, first
+	case 2:
+		return list[0] + EDGE, first
+	}
+	return x, first
+}
+
+// The same on the screen as it was last read. placed: false when there is no list on it (yet).
+iphone_place_drag :: proc(r: ^Runner, dir: Swipe_Dir, to: i32, attempt: int) -> (x, y: i32, placed: bool) {
+	list: [4]i32
+	x = r.w / 2
+	y, placed, list = drag_start(r, x, r.h_px / 2, dir)
+	if placed && list[3] > list[1] do x, y = iphone_drag_begins(r.h.nodes[:], list, x, y, to, attempt)
+	return
 }
 
 // ---- bringing in an element nearly as high as its list ----------------------------------------------

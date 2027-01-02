@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -185,5 +186,28 @@ func TestUntilVerified(t *testing.T) {
 		if calls != c.calls || (err == nil) != c.ok {
 			t.Errorf("%s: %d starts and %v, want %d", c.name, calls, err, c.calls)
 		}
+	}
+}
+
+// What go-ios 1.3.2 returns for a helper that iOS refuses to start names no reason.
+func TestWithReason(t *testing.T) {
+	bare := fmt.Errorf("cannot start test runner: %w", errors.New("launchApp: failed to get PID: pidFromResponse: could not get pid from response"))
+	if refusal(bare) {
+		t.Fatal("taken for a refusal with no reason given")
+	}
+	no := errors.New("The request was denied by service delegate (SBMainWorkspace) for reason: Security (its profile has not been explicitly trusted by the user)")
+	if err := withReason(bare, func() error { return no }); !refusal(err) || !errors.Is(err, bare) {
+		t.Fatalf("got %v", err)
+	}
+	if err := withReason(bare, func() error { return nil }); refusal(err) || err != bare {
+		t.Fatalf("started on its own, and got %v", err)
+	}
+	other := errors.New("the tunnel is gone")
+	if err := withReason(other, func() error { t.Fatal("asked"); return nil }); err != other {
+		t.Fatalf("got %v", err)
+	}
+	locked := errors.New("RequestDenied: denied by service delegate (SBMainWorkspace) for reason: Locked (the device was not, or could not be, unlocked)")
+	if refusal(withReason(bare, func() error { return locked })) {
+		t.Fatal("a locked phone is waited for")
 	}
 }
