@@ -2656,6 +2656,12 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 		}
 		el, found, ferr := try_find(r, d.sel, 0)
 		if ferr != nil do return ferr
+		// Fork: a real iPhone: whether the last drag left the list where it was (stuck, below).
+		unmoved := false
+		if r.dev.iphone != nil && swiped != {} {
+			sig, _ := watched(r, cx, cy, !sideways)
+			unmoved = sig == swiped_from
+		}
 		if !found && careful(r) && !sideways && swiped == {} && r.opened != {} {
 			look := OPEN_WAIT_MS - i64(time.duration_milliseconds(time.tick_since(r.opened)))
 			// At most half of a short timeout: the rest is for the drags.
@@ -2681,9 +2687,9 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 		if found {
 			n := r.h.nodes[el]
 			vis := visible_share(n, r.w, r.h_px)
-			// Fork: Android: the last drag pulled at the list's end and moved nothing: no closer
-			// to the center than this.
-			stuck := r.dev.platform == .Android && last_end == 1 && r.h.hash == swiped_from
+			// Fork: Android and a real iPhone: the last drag pulled at the list's end and moved nothing:
+			// no closer to the center than this.
+			stuck := r.dev.platform == .Android && last_end == 1 && r.h.hash == swiped_from || unmoved
 			if d.center && vis > 0.1 && retry_center <= 4 && !stuck {
 				if near_center(n, dir, r.w, r.h_px) do return nil
 				retry_center += 1

@@ -56,7 +56,8 @@ or macOS (`docs/iphone.md`). On a simulator and on Android nothing of it runs.
   branch to it where `simctl` was used. Taps, swipes and `scrollUntilVisible` are as careful there as
   on Android (above), and a scroll turns round at the list's end. An element larger than half the
   screen is brought in by a drag of just its length, when its list can show it whole. No drag begins on a
-  control that keeps it for itself (a segmented control, a slider, a wheel).
+  control that keeps it for itself (a segmented control, a slider, a wheel). Centring an element
+  ends once the list does not move any more.
 - `host/cli.odin`: `--iphone-helper`, `--app-file`, and `--env-file` for values that belong on no
   command line.
 - `agent/ios/SpeedrunAgentUITests/Iphone.swift`: added. After typing, the settle waits until the
