@@ -37,6 +37,11 @@ Changed files carry a `Fork:` comment where they differ.
   A list that had nothing to scroll when the screen was read is asked again: a chat filled meanwhile. The rule is
   in `Drag.kt`, tested without a phone (`./gradlew testDebugUnitTest` in `agent/android`).
 - `host/runner.odin`: on Android a card drawn under an element no longer counts as covering it.
+- `host/runner.odin`: on Android the first check for an element after an app start looks for it as the screen comes
+  up, and no longer waits for the screen to rest first. A welcome page that never stops moving took 3 to 5 s to
+  count as at rest, the element in sight since the start. The first command that touches the screen still waits.
+- `host/system.odin`: on Android `launchApp` grants the app's runtime permissions in one command, side by side, and
+  checks what it got. One at a time they took most of a start: 1.4 s with a dozen of them, now 0.6 s.
 
 - `host/js.odin`: a script's web call that found no address or no connection, so that nothing was
   sent, is made again for up to 30 s. It used to fail the flow at once, and the flows after it.
