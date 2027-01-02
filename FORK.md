@@ -51,7 +51,8 @@ or macOS (`docs/iphone.md`). On a simulator and on Android nothing of it runs.
   the bridge, `launchApp`, `clearState`, `openLink`, permission prompts, and what a phone cannot do.
 - `host/device.odin`, `host/runner.odin`, `host/system.odin`, `host/cli.odin`, `host/main.odin`: a
   branch to it where `simctl` was used. Taps, swipes and `scrollUntilVisible` are as careful there as
-  on Android (above), and a scroll turns round at the list's end.
+  on Android (above), and a scroll turns round at the list's end. An element larger than half the
+  screen is brought in by a drag of just its length, when its list can show it whole.
 - `host/cli.odin`: `--iphone-helper`, `--app-file`, and `--env-file` for values that belong on no
   command line.
 - `agent/ios/SpeedrunAgentUITests/Iphone.swift`: added. After typing, the settle waits until the
@@ -59,7 +60,8 @@ or macOS (`docs/iphone.md`). On a simulator and on Android nothing of it runs.
   links; frames of views another process draws. Small changes in `Agent`, `Input`, `Ops`, `Screen`
   and `Settle.swift` use them.
 - `dev/regressions/iphone.py`: added. Plays a phone whose iOS cannot verify the app, and its alerts.
-- `agent/ios/build-iphone.sh`: added. Builds the agent for a phone, signed for the user's own team.
+- `agent/ios/build-iphone.sh`, `agent/ios/source-id.sh`: added. Builds the agent for a phone, signed for
+  the user's own team. A helper built from another version of the agent is refused.
 - `build.sh`, `package.sh`, `.github/workflows/fork-build.yml`, `NOTICE`: the bridge and its licences.
 
 ## Known limit

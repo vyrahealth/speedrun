@@ -89,7 +89,7 @@ if [ "${SPEEDRUN_NO_IPHONE:-}" = 1 ]; then
   echo "== No bridge to real iPhones (SPEEDRUN_NO_IPHONE=1)"
 elif command -v go >/dev/null; then
   echo "== Building the bridge to real iPhones (Go)"
-  (cd iphone && CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o ../speedrun-iphone .)
+  (cd iphone && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.agentSource=$(../agent/ios/source-id.sh)" -o ../speedrun-iphone .)
 else
   echo "== No Go: speedrun without its bridge to real iPhones"
 fi

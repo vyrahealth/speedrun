@@ -20,8 +20,8 @@ SPEEDRUN_IPHONE_TEAM=ABCDE12345 SPEEDRUN_IPHONE_BUNDLE_ID=com.example.speedrun a
 ```
 
 It makes `dist/speedrun-iphone-helper.zip` and prints until when it works: until its provisioning
-profile runs out, a year at most. Run it again then, for a new iPhone, and for a new version of the
-helper. It uses only profiles already on the Mac. To let Xcode ask Apple for an app id and a
+profile runs out, a year at most. Run it again then, for a new iPhone, and for each version of
+speedrun that changed the agent: a helper from another version is refused at the start. It uses only profiles already on the Mac. To let Xcode ask Apple for an app id and a
 profile, add `SPEEDRUN_IPHONE_XCODE_ARGS=-allowProvisioningUpdates`.
 
 ## Run

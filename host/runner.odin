@@ -2208,8 +2208,7 @@ scroll_indicator :: proc(r: ^Runner, n: H_Node) -> bool {
 	return ok
 }
 
-// A scroll view: Android's scrollable flag, iOS's element types.
-@(private = "file")
+// A scroll view: Android's scrollable flag, iOS's element types. (Fork: iphone.odin asks too.)
 scroll_container :: proc(n: H_Node) -> bool {
 	if .Scrollable in n.flags do return true
 	switch n.class {
@@ -2243,7 +2242,8 @@ clear_of :: proc(r: ^Runner, el, cover: int, cx, cy, ex, ey: i32) -> (i32, i32) 
 // list cuts on the side it comes in from (iOS) all in: a margin past the list's edge, or past
 // a bar drawn over that edge (a toolbar). A full stride pulls a list that ends just after the
 // element past its end, and the settle waits out the bounce back (0.1-0.4 s). ok = false: no
-// such drag (not cut on that side, or as large as half the screen).
+// such drag (not cut on that side, or as large as half the screen; Fork: on a real iPhone larger
+// than its list).
 @(private = "file")
 bring_in :: proc(r: ^Runner, el: int, cx, cy, ex, ey: i32) -> (tx, ty: i32, ok: bool) {
 	n := r.h.nodes[el]
@@ -2252,7 +2252,12 @@ bring_in :: proc(r: ^Runner, el: int, cx, cy, ex, ey: i32) -> (tx, ty: i32, ok: 
 	margin := r.w / 12
 	if ey != cy {
 		h := f[3] - f[1]
-		if 2 * h > r.h_px do return
+		if 2 * h > r.h_px {
+			// Fork: a real iPhone: also one that large, when its list can show it whole: a group of
+			// rows nearly as high as the screen was carried past it by every full stride, both ways.
+			margin = iphone_fit_margin(r, el, h, margin)
+			if margin < 0 do return
+		}
 		x := n.left + (n.right - n.left) / 2
 		shift: i32 // content down
 		if ey < cy { // content up: in from the bottom

@@ -39,7 +39,8 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/Payload"
 cp -R "$app" "$stage/Payload/"
-(cd "$stage" && COPYFILE_DISABLE=1 zip -qry -X "$out" Payload)
+./source-id.sh > "$stage/speedrun-agent" # next to the app, outside what is signed
+(cd "$stage" && COPYFILE_DISABLE=1 zip -qry -X "$out" Payload speedrun-agent)
 echo "$out"
 echo "  on the phone: $(plutil -extract CFBundleIdentifier raw "$app/Info.plist")"
 echo "  works until $ends, on the $phones devices its profile lists"

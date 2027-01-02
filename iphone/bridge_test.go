@@ -33,6 +33,9 @@ func ipa(t *testing.T, files ...string) string {
 		if strings.HasSuffix(name, "Info.plist") {
 			_, _ = w.Write([]byte(infoPlist))
 		}
+		if name == "speedrun-agent" {
+			_, _ = w.Write([]byte("0123456789abcdef\n"))
+		}
 	}
 	if err := z.Close(); err != nil {
 		t.Fatal(err)
@@ -53,6 +56,29 @@ func TestReadHelper(t *testing.T) {
 	}
 	if _, err := readHelper(""); err == nil || !strings.Contains(err.Error(), "build-iphone.sh") {
 		t.Fatalf("no file: %v", err)
+	}
+}
+
+func TestHelperMatches(t *testing.T) {
+	const test = "Payload/A.app/PlugIns/T.xctest/Info.plist"
+	h, err := readHelper(ipa(t, test, "speedrun-agent"))
+	if err != nil || h.source != "0123456789abcdef" {
+		t.Fatalf("got %+v, %v", h, err)
+	}
+	if err := h.matches("0123456789abcdef"); err != nil {
+		t.Fatalf("its own version was refused: %v", err)
+	}
+	if err := h.matches(""); err != nil {
+		t.Fatalf("a build that names no version refused it: %v", err)
+	}
+	old, err := readHelper(ipa(t, test))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []helperFile{h, old} {
+		if err := other.matches("fedcba9876543210"); err == nil || !strings.Contains(err.Error(), "another version") {
+			t.Fatalf("%q was taken: %v", other.source, err)
+		}
 	}
 }
 

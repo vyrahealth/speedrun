@@ -596,6 +596,24 @@ iphone_alert :: proc(nodes: []H_Node, perms: []Env_Pair) -> (alert, button: int)
 	return -1, -1
 }
 
+// ---- bringing in an element nearly as high as its list ----------------------------------------------
+
+// bring_in's margin for an element h high: what its list leaves free around it, half on each side, and
+// no more than the usual one. -1: not on a real iPhone, in no list, or higher than its list shows.
+iphone_fit_margin :: proc(r: ^Runner, el: int, h, margin: i32) -> i32 {
+	if r.dev.iphone == nil do return -1
+	return fit_margin(r.h.nodes[:], el, h, margin, r.h_px)
+}
+
+fit_margin :: proc(nodes: []H_Node, el: int, h, margin, screen: i32) -> i32 {
+	for p := nodes[el].parent; p >= 0; p = nodes[p].parent {
+		if !scroll_container(nodes[p]) do continue
+		free := min(nodes[p].bottom, screen) - max(nodes[p].top, 0) - h
+		return min(margin, free / 2) if free > 0 else -1
+	}
+	return -1
+}
+
 // ---- hiding the keyboard ----------------------------------------------------------------------------
 
 // Where hideKeyboard's short drags start: the point nearest the screen's center, above the keyboard,

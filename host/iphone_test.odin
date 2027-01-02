@@ -140,3 +140,18 @@ iphone_free_spot :: proc(t: ^testing.T) {
 	x, y = iphone_drag_start({box("Button", "All of it", 0, 100, 400, 500)}, 400, 800, 500)
 	testing.expect(t, y < 92, "on the button")
 }
+
+// A group of rows nearly as high as its list is brought in whole; one that is higher is not tried.
+@(test)
+iphone_tall_element :: proc(t: ^testing.T) {
+	nodes := make([]H_Node, 3)
+	defer delete(nodes)
+	nodes[0].parent, nodes[0].class, nodes[0].bottom = -1, "Application", 900
+	nodes[1].parent, nodes[1].class, nodes[1].top, nodes[1].bottom = 0, "ScrollView", 100, 920
+	nodes[2].parent, nodes[2].class = 1, "Other"
+	testing.expect_value(t, fit_margin(nodes, 2, 720, 34, 900), 34)
+	testing.expect_value(t, fit_margin(nodes, 2, 760, 34, 900), 20)
+	testing.expect_value(t, fit_margin(nodes, 2, 800, 34, 900), -1)
+	testing.expect_value(t, fit_margin(nodes, 2, 900, 34, 900), -1)
+	testing.expect_value(t, fit_margin(nodes, 1, 720, 34, 900), -1) // in no list
+}

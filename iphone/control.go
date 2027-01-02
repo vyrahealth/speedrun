@@ -51,6 +51,9 @@ func serve(udid, helper, token string, log io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := h.matches(agentSource); err != nil {
+		return err
+	}
 	if udid == "" {
 		return errors.New("name the iPhone with --udid")
 	}

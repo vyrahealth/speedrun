@@ -31,6 +31,19 @@ const installTimeout = 3 * time.Minute
 type helperFile struct {
 	path, sum      string
 	bundle, xctest string // its app id, and the test bundle inside it
+	source         string // the agent's source it was built from (agent/ios/source-id.sh)
+}
+
+// agentSource is the same of the source this speedrun goes with: build.sh sets it.
+var agentSource string
+
+// matches refuses a helper built from another version. The two are made apart, on two machines, and one
+// that is older starts and answers, and then does less: iOS's prompts stayed unanswered over every flow.
+func (h helperFile) matches(want string) error {
+	if want == "" || h.source == want {
+		return nil
+	}
+	return fmt.Errorf("the helper %s was built from another version of speedrun (its agent is %q, this one needs %q): build it again with agent/ios/build-iphone.sh, from the version you run", h.path, h.source, want)
 }
 
 func readHelper(file string) (helperFile, error) {
@@ -42,7 +55,7 @@ func readHelper(file string) (helperFile, error) {
 	if err != nil {
 		return h, err
 	}
-	h.bundle = info.ID
+	h.bundle, h.source = info.ID, info.source
 	for _, n := range names {
 		if i := strings.Index(n, ".app/PlugIns/"); i >= 0 {
 			if name, _, ok := strings.Cut(n[i+len(".app/PlugIns/"):], "/"); ok && strings.HasSuffix(name, ".xctest") {
@@ -67,7 +80,8 @@ func readHelper(file string) (helperFile, error) {
 }
 
 type appInfo struct {
-	ID string `plist:"CFBundleIdentifier"`
+	ID     string `plist:"CFBundleIdentifier"`
+	source string // the helper's file only: helperFile.source
 }
 
 // readIpa reads the app's Info.plist and the names of the files in an .ipa.
@@ -81,7 +95,8 @@ func readIpa(file string) (appInfo, []string, error) {
 	names := make([]string, 0, len(z.File))
 	for _, f := range z.File {
 		names = append(names, f.Name)
-		if ok, _ := path.Match("Payload/*.app/Info.plist", f.Name); !ok {
+		isInfo, _ := path.Match("Payload/*.app/Info.plist", f.Name)
+		if !isInfo && f.Name != "speedrun-agent" {
 			continue
 		}
 		r, err := f.Open()
@@ -93,7 +108,9 @@ func readIpa(file string) (appInfo, []string, error) {
 		if err != nil {
 			return info, nil, err
 		}
-		if _, err := plist.Unmarshal(b, &info); err != nil {
+		if !isInfo {
+			info.source = strings.TrimSpace(string(b))
+		} else if _, err := plist.Unmarshal(b, &info); err != nil {
 			return info, nil, fmt.Errorf("%s: its Info.plist: %w", file, err)
 		}
 	}
