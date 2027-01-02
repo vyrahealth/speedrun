@@ -116,6 +116,8 @@ Runner :: struct {
 	reads, read_ms_total: f64,
 	read_ms_recent:       [8]f64, // the last reads' durations (slow_read)
 	reads_timed:          u64, // Fork: how many went in there: not those of a screen still coming up (launched_settle)
+	read_ms_launch:       [8]f64, // Fork: those, for as long as there are too few others (slow_read)
+	reads_launch:         u64,
 	settled_unread:       bool, // a settle ended and the screen was not read since
 	react_native:         bool, // a settle saw the app's JavaScript threads run
 	ios_app:              string, // iOS: the app launchApp started last
@@ -140,6 +142,7 @@ Runner :: struct {
 	settle_due:           bool, // a change's settle put off until a command needs the screen
 	launch_due:           string, // the app launched, its UI not waited for yet (exec)
 	launched_settle:      bool, // Fork: settle_due is a launched app's (pay_due)
+	launched_at:          time.Tick, // Fork: when the last app was launched, which the agent counts a settle from
 	launch_seen:          time.Tick, // Fork: and when a check first found its element since (condition_met), {} if none has
 	long_press_ms:        i32, // how long longPressOn holds (long_press_ms proc), 0 until known
 	condition_ms:         i64, // how long a `when:` waits (condition_timeout proc), 0 until known
@@ -609,8 +612,8 @@ pay_due :: proc(r: ^Runner, look := false, link := false) -> Err {
 		r.settle_due, r.launched_settle = false, false
 		if left <= 0 do return nil
 		note(r, "a link %d ms after the app's first element: waiting for the screen, %d ms at most", LINK_AFTER_LAUNCH_MS - left, left)
-		// The agent counts a settle's time from the action, the launch.
-		return settle(r, timeout_ms = int(us(r.last_interaction) / 1000) + left, no_change_ms = no_change)
+		// The agent counts a settle's time from its last action, the launch.
+		return settle(r, timeout_ms = int(us(r.launched_at) / 1000) + left, no_change_ms = no_change)
 	}
 	r.settle_due, r.launched_settle = false, false
 	return settle(r, no_change_ms = no_change)
@@ -708,6 +711,7 @@ exec :: proc(r: ^Runner, c: ^Cmd) -> (mutating: bool, err: Err) {
 		if d.stop_app do _ = shell(r, "am force-stop %s", app)
 		comp := launcher(r, app) or_return
 		if !op_mark(r.c) do return true, AGENT_LOST
+		r.launched_at = time.tick_now()
 		if err := android_launch(r, comp, args); err != nil do return true, err
 		r.launch_due = strings.clone(app, r.alloc)
 		if r.launched != app do r.launched, r.launched_label = r.launch_due, ""
@@ -4036,7 +4040,10 @@ read_screen_once :: proc(r: ^Runner) -> bool {
 	if !any_kept do for &n in r.h.nodes do n.kept = true
 	for &n, k in r.h.nodes do if n.kept && n.parent >= 0 do append(&r.h.nodes[n.parent].children, k)
 	for root in r.h.roots do if r.h.nodes[root].kept do append(&r.h.order, ..subtree(r, root))
-	if !r.launched_settle {
+	if r.launched_settle {
+		r.read_ms_launch[int(r.reads_launch) % len(r.read_ms_launch)] = us(t) / 1000
+		r.reads_launch += 1
+	} else {
 		r.read_ms_recent[int(r.reads_timed) % len(r.read_ms_recent)] = us(t) / 1000
 		r.reads_timed += 1
 	}
@@ -4092,18 +4099,21 @@ adopt_list_content :: proc(r: ^Runner) {
 
 // The last read took over SLOW_READ_MIN_MS and SLOW_READ_FACTOR times the median of the reads
 // before it (5 at least).
+// Fork: reads of a screen still coming up are slow themselves, and count only while there are too few others.
 SLOW_READ_MIN_MS :: 150
 SLOW_READ_FACTOR :: 4
 
 @(private = "file")
 slow_read :: proc(r: ^Runner) -> (slow: bool, ms, usual: f64) {
 	n := int(r.reads_timed)
-	if n < 6 || r.launched_settle do return false, 0, 0
+	if n < 1 || r.launched_settle do return false, 0, 0
 	k := len(r.read_ms_recent)
 	ms = r.read_ms_recent[(n - 1) % k]
 	before: [dynamic]f64
 	before.allocator = context.temp_allocator
 	for i in 2 ..= min(n, k) do append(&before, r.read_ms_recent[(n - i) % k])
+	if len(before) < 5 do for i in 1 ..= min(int(r.reads_launch), k) do append(&before, r.read_ms_launch[(int(r.reads_launch) - i) % k])
+	if len(before) < 5 do return false, 0, 0
 	slice.sort(before[:])
 	usual = before[len(before) / 2]
 	return ms > SLOW_READ_MIN_MS && ms > SLOW_READ_FACTOR * usual, ms, usual

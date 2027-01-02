@@ -300,7 +300,7 @@ private const val RESTLESS_START_NS = 500_000_000L
 private const val RESTLESS_READ_NS = 100_000_000L
 private const val RESTLESS_NS = 500_000_000L
 private const val RESTLESS_PAUSE_NS = 600_000_000L
-// Fork: an element that stays this close to where it was first seen counts as still (Anchors).
+// Fork: an element that moves to and fro within this much counts as still (Sways).
 private const val SWAY_DP = 1.5f
 
 // A busy JavaScript thread (React Native, see JsThread) holds a settle off for this long at
@@ -1818,6 +1818,8 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
         return (SystemClock.elapsedRealtimeNanos() - t) / 1000
     }
 
+    private val sways = Sways(kotlin.math.ceil(SWAY_DP * Resources.getSystem().displayMetrics.density).toInt()) // Fork
+
     /**
      * The active window's tree as SETTLE reads it while something keeps changing: a signature
      * of its visible nodes (what each is, where, what it says), restless nodes' frames and texts
@@ -1827,11 +1829,11 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
      * a change the app reports is seen.
      */
     private inner class Restless {
+        init { sways.settle() }
         private val rect = Rect()
         private var lastState = HashMap<Long, Long>()
         private var movingSince = HashMap<Long, Long>()
         private var movedAt = HashMap<Long, Long>()
-        private val anchors = Anchors(kotlin.math.ceil(SWAY_DP * Resources.getSystem().displayMetrics.density).toInt()) // Fork
         private var lastSignature: Long? = null
         private val ids = ArrayList<Long>(256)
         private val states = ArrayList<Long>(256)
@@ -1840,7 +1842,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
             lastState.clear()
             movingSince.clear()
             movedAt.clear()
-            anchors.reset()
+            sways.settle()
             lastSignature = null
         }
 
@@ -1870,9 +1872,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
                 alike[id] = k + 1
                 if (k > 0) id = id * -7046029254386353131L + k
                 n.getBoundsInScreen(rect)
-                val at = anchors.of(id, rect.left, rect.top, rect.right, rect.bottom) // Fork
-                var st = at[0].toLong()
-                for (side in 1..3) st = st * 31 + at[side]
+                var st = sways.of(id, rect.left, rect.top, rect.right, rect.bottom) // Fork
                 st = st * 31 + (n.text?.toString()?.hashCode() ?: 0)
                 st = st * 31 + (n.contentDescription?.toString()?.hashCode() ?: 0)
                 st = st * 31 + (if (n.isChecked) 1 else 0) + (if (n.isSelected) 2 else 0)
