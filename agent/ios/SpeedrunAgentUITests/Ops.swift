@@ -12,6 +12,7 @@ final class Ops {
     /// A new client: nothing cached from the previous one's screens. Main thread.
     func reset() {
         screen.reset()
+        settle.rollsOn = false // Fork
         Private.readOrientation()
     }
 
@@ -59,6 +60,7 @@ final class Ops {
             quitRequested = true
         case 17: // LAUNCHED
             let id = try conn.readStr(), timeout = try conn.readI32()
+            onMain { settle.rollsOn = false } // Fork: what rolled was on the screen before
             out.u8(onMain { screen.waitLaunched(id, timeoutMs: Int(timeout)) } ? 1 : 0)
         case 18: // ORIENTATION
             let raw = try conn.readI32()

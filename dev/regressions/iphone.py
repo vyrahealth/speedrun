@@ -67,7 +67,7 @@ class Phone:
             for label, box in zip(self.alerts[0][2], (CANCEL, ALLOW)):
                 if inside(box):
                     hit = label
-            if hit:
+            if hit and not self.s.get("stuck"):
                 self.alerts.pop(0)
         self.log(press=hit, at_=(x, y))
 
@@ -207,6 +207,7 @@ def main():
         check(sr, "iOS's prompt is answered no", {"prompt": CAMERA}, True, 1, ["Don’t Allow"], launch=deny),
         check(sr, "the app's own alert is left alone", {"own": OWN}, True, 1, []),
         check(sr, "an alert from before the flow is closed", {"left": LEFT}, True, 1, ["Cancel"], ["Closed 1 alert of iOS's that was"]),
+        check(sr, "one that stays is pressed once", {"left": LEFT, "stuck": True}, False, 1, ["Cancel"], never=["Closed 1 alert"]),
         check(sr, "one about an account is not", {"left": ACCOUNT}, False, 1, [], never=["Closed 1 alert"]),
     ]
     if "--slow" in sys.argv:

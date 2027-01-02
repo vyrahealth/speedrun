@@ -30,8 +30,9 @@ final class Settle {
     private static let quiescenceCapS = 2.0
     /// Fork: how far apart the two looks are that tell rolling content from content at rest.
     private static let rollS = 0.1
-    /// Fork: the last swipe's content had not come to rest when its settle ended.
-    private var rollsOn = false
+    /// Fork: the last swipe's content was still moving when its settle ended. An app that was started
+    /// since has nothing of it (Ops, LAUNCHED).
+    var rollsOn = false
 
     init(screen: Screen, input: Input) {
         self.screen = screen
@@ -70,8 +71,10 @@ final class Settle {
         // Fork: a real iPhone: content that rolls on after a swipe (a flung wheel) keeps the app's event
         // loop busy, and XCTest's wait for that ends only once it has stopped, 16 to 20 s later,
         // whatever limit it is given. So after a swipe the screen alone tells, and after the actions
-        // that follow too, for as long as it has not been seen at rest.
+        // that follow too, for as long as it has not been seen at rest. (The computer looks for another
+        // 0.4 s whether it stays so: still_after_swipe.)
         let watchOnly = RealPhone.on && (input.lastWasSwipe || rollsOn)
+        var moving = false // the last look differed from the one before
 
         while true {
             let q = DispatchTime.now().uptimeNanoseconds
@@ -85,8 +88,10 @@ final class Settle {
                 if Double(micros(since: q)) >= cap * 0.95e6 { animations = false }
             }
             js.sample(now: DispatchTime.now().uptimeNanoseconds)
+            let look = screen.lastSignature
             let sig = try screen.signature()
             signatures += 1
+            moving = signatures > 1 && sig != look
             let now = DispatchTime.now().uptimeNanoseconds
             if !changed && sig != before { changed = true }
             // Fork: a real iPhone: the keyboard goes and comes back after keys.
@@ -111,7 +116,7 @@ final class Settle {
             if DispatchTime.now().uptimeNanoseconds >= deadline { break }
         }
 
-        rollsOn = watchOnly && status == 2
+        rollsOn = watchOnly && status == 2 && moving
         screen.settledSignature = screen.lastSignature
         out.u8(status)
         out.u32(doneAt > start ? UInt32(clamping: (doneAt - start) / 1000) : 0)

@@ -143,6 +143,7 @@ iphone_left_over_alert :: proc(t: ^testing.T) {
 	picks(t, -1, IOS, "Apple Account Verification", "Enter the password for jane@example.com", "Settings", "Not Now")
 	picks(t, -1, IOS, "iOS 27.3 is ready", "", "Install Now", "Later")
 	picks(t, -1, IOS, "Allow “App” to access your camera?", "", "Cancel", "Allow")
+	picks(t, -1, IOS, "Bluetooth Pairing Request", "", "Cancel", "Pair")
 	picks(t, -1, "", "Log out?", "", "Cancel", "Log out") // the app's own
 }
 
@@ -198,22 +199,37 @@ iphone_list_drag :: proc(t: ^testing.T) {
 	begins(t, {box("ScrollView", "", 16, 100, 384, 800), box("Button", "All", 16, 100, 384, 800)}, 590, 90, 1, {26, 590})
 	// Gaps that would leave a fifth of the way: a full drag at the edge instead.
 	begins(t, {list, box("Button", "A", 20, 300, 380, 800)}, 590, 90, 1, {10, 590})
+	// A wheel moved the first drag by more than that already: the second is not the first again.
+	begins(t, {list, box("ElementType39", "", 0, 550, 400, 630)}, 590, 90, 0, {200, 638})
+	begins(t, {list, box("ElementType39", "", 0, 550, 400, 630)}, 590, 90, 1, {200, 686})
 	// A switch at the left edge is not begun on either.
 	begins(t, {list, box("Switch", "", 0, 570, 60, 610)}, 590, 90, 2, {10, 558})
 	// A date picker fills a short sheet's list: below it a drag down would have no way left to go.
 	begins(t, {box("ScrollView", "", 0, 600, 400, 844), box("ElementType51", "", 0, 600, 400, 790)}, 673, 760, 0, {200, 673})
 }
 
-// A list inside a page that moves nothing: the page's own is tried after it.
+// A list inside a page that moves nothing: the page's own drag after it begins outside it.
 @(test)
 iphone_list_in_a_page :: proc(t: ^testing.T) {
-	nodes := make([]H_Node, 4)
+	nodes := make([]H_Node, 5)
 	defer delete(nodes)
-	nodes[0].parent, nodes[0].class = -1, "Application"
-	nodes[1].parent, nodes[1].class = 0, "ScrollView"
-	nodes[2].parent, nodes[2].class = 1, "Other"
-	nodes[3].parent, nodes[3].class = 2, "ScrollView"
-	for want, out in ([3]int{3, 1, 3}) do testing.expect_value(t, iphone_list_around(nodes, 3, out), want)
+	place :: proc(n: ^H_Node, parent: int, class: string, l, top, r, b: i32) {
+		n.parent, n.class, n.left, n.top, n.right, n.bottom = parent, class, l, top, r, b
+	}
+	place(&nodes[0], -1, "Application", 0, 0, 400, 900)
+	place(&nodes[1], 0, "ScrollView", 0, 100, 400, 1200)
+	place(&nodes[2], 1, "ScrollView", 0, 0, 0, 0) // a wrapper that says no frame
+	place(&nodes[3], 2, "Other", 0, 300, 400, 700)
+	place(&nodes[4], 3, "ScrollView", 20, 300, 380, 700)
+	area :: proc(t: ^testing.T, nodes: []H_Node, out: int, dir: Swipe_Dir, want: [4]i32, loc := #caller_location) {
+		testing.expect_value(t, iphone_drag_area(nodes, 4, out, 200, 400, 900, dir), want, loc)
+	}
+	area(t, nodes, 0, .Up, {20, 300, 380, 700})
+	area(t, nodes, 1, .Up, {0, 700, 400, 900})
+	area(t, nodes, 1, .Down, {0, 100, 400, 300})
+	area(t, nodes, 2, .Up, {20, 300, 380, 700})
+	nodes[4].bottom = 1000 // nothing of the page shows below it
+	area(t, nodes, 1, .Up, {20, 300, 380, 900})
 }
 
 // A group of rows nearly as high as its list is brought in whole; one that is higher is not tried.
