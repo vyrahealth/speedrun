@@ -1252,8 +1252,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
     private inner class ListView(val node: AccessibilityNodeInfo) : Drag.List {
         override val ends get() = scrollEnds(node)
 
-        /** Where it can go now, 0 when it is gone. */
-        fun now() = if (node.refresh()) scrollEnds(node) else 0
+        override fun now() = if (node.refresh()) scrollEnds(node) else 0
     }
 
     /**
