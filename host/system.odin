@@ -602,7 +602,7 @@ device_mode :: proc(r: ^Runner, op: Device_Mode_Op) -> (mutating: bool, err: Err
 		// waits for that (exec); mode switches and asserts on them run meanwhile.
 		if !op_mark(r.c) do return true, AGENT_LOST
 		_ = shell(r, "cmd uimode night %s", "yes" if on else "no")
-		r.settle_due = true
+		r.settle_due, r.launched_settle = true, false // Fork: this settle is the restart's, no longer the launch's
 		return true, nil
 	case .Assert_Dark, .Assert_Light:
 		want := op == .Assert_Dark
