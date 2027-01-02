@@ -21,3 +21,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
+
+// Fork: the drag rules' test (app/src/test), which needs no phone.
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}

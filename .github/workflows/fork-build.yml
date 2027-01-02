@@ -53,6 +53,10 @@ jobs:
           mkdir -p agent/android/app/build host/image/build && sed -n '/This software is available under 2 licenses/,$p' host/image/stb_image.h > host/image/build/LICENSE.txt
           odin check host -define:ANDROID_AGENT=false
 
+      - name: Test the Android helper
+        working-directory: agent/android
+        run: ./gradlew -q testDebugUnitTest
+
       - name: Build and package
         run: |
           export SPEEDRUN_VERSION="$(git describe --tags --match 'v*' --long)"
