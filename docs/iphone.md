@@ -43,7 +43,7 @@ the two options. The helper is installed when the phone does not have this one, 
 | `clearKeychain` | Not possible, and an app's keychain entries outlive its removal. The step is marked as not done, and the run says so at its end |
 | Permissions | Cannot be set from outside. Each prompt is answered when iOS shows it, as `permissions:` say. One they do not name is answered like the ones they do, when those agree. English only, and only iOS's own: an alert of the app's is left to the flow. One the app already has an answer for stays as it is until `clearState` |
 | `openLink` | Opened by the app registered for it |
-| `setLocation`, `travel` | Work, and end with the run |
+| `setLocation`, `travel` | Sent to iOS, and end with the run. They need Location Services on |
 | `setAirplaneMode`, `toggleAirplaneMode` | Not possible. Marked as not done |
 | `addMedia`, `startRecording` | Not possible. The step fails |
 | Animations | At their normal speed. `--animations fast` runs UIKit's 10x faster, as on simulators |
