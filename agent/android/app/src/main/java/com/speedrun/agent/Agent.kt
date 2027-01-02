@@ -1139,7 +1139,9 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
 
     private fun drag(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Int, fling: Boolean, cancel: Boolean) {
         val duration = durationMs.coerceIn(0, 10_000)
-        val list = if (cancel) listAt(x1.toInt(), y1.toInt()) else null
+        // Fork: with no list that can move there, one that could not yet: a chat whose answer came in
+        // during the drag was at its end by the lift, and the CANCEL cost it the next tap.
+        val list = if (cancel) listAt(x1.toInt(), y1.toInt()) ?: listAt(x1.toInt(), y1.toInt(), idle = true) else null
         val before = if (list != null && list.refresh()) scrollEnds(list) else 0
         val hold = if (fling) 0 else SWIPE_HOLD_MS
         val dx = x2 - x1
@@ -1249,7 +1251,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
         // a starved emulator (CI): a React Native list sometimes flung 100+ rows in one drag.
         val end = if (lift) MotionEvent.ACTION_UP else MotionEvent.ACTION_CANCEL
         injectMotion(touch(down, up, end, x2, y2))
-        dragEnd = if (lift) 1 else if (list != null) 2 else 3
+        dragEnd = if (lift) 1 else if (before != 0 || ends != 0) 2 else 3
     }
 
     /**
@@ -1258,9 +1260,9 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
      * Native calls every ScrollView that is enabled scrollable, one whose content fits too, and
      * gives the scroll actions to any view with an increment and a decrement (a chart, a slider).
      * A RecyclerView that scrolls sideways (a pager's) has one row of several columns, a Compose
-     * LazyRow (foundation 1.7) one row of -1.
+     * LazyRow (foundation 1.7) one row of -1. With `idle`, one that offers no scroll counts too.
      */
-    private fun listAt(x: Int, y: Int): AccessibilityNodeInfo? {
+    private fun listAt(x: Int, y: Int, idle: Boolean = false): AccessibilityNodeInfo? {
         val window = screenNodes.firstOrNull()?.windowId ?: return null
         val r = Rect()
         return screenNodes.lastOrNull { n ->
@@ -1270,7 +1272,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
             val c = n.className?.toString() ?: ""
             if (c.contains("Horizontal") || c.contains("ViewPager")) return@lastOrNull false
             val rows = n.collectionInfo
-            scrollEnds(n) != 0 && !(rows != null && rows.rowCount == 1 && (rows.columnCount > 1 || rows.columnCount < 0))
+            (idle || scrollEnds(n) != 0) && !(rows != null && rows.rowCount == 1 && (rows.columnCount > 1 || rows.columnCount < 0))
         }
     }
 
