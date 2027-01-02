@@ -113,7 +113,8 @@ final class Settle {
             } else {
                 Thread.sleep(forTimeInterval: Double(Self.pollMs) / 1000)
             }
-            if DispatchTime.now().uptimeNanoseconds >= deadline { break }
+            // Fork: after a swipe two looks at least: they tell whether it still moves.
+            if DispatchTime.now().uptimeNanoseconds >= deadline && !(watchOnly && signatures < 2) { break }
         }
 
         rollsOn = watchOnly && status == 2 && moving

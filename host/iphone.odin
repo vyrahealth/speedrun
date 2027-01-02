@@ -559,12 +559,14 @@ iphone_answer_alert :: proc(r: ^Runner) -> (tapped: bool, ok: bool) {
 	alert, button := iphone_alert(r.h.nodes[:], r.prompts[:])
 	if button < 0 && r.starting {
 		alert, button = iphone_left_over(r.h.nodes[:])
-		// Counted once it has gone. One that is still there after its button was pressed is left alone.
+		// Counted once it has gone. One that is still there after three presses is left alone: a second of
+		// the same title can have been behind the first.
 		title := ""
 		if button >= 0 do title = r.h.nodes[alert].desc if r.h.nodes[alert].desc != "" else "(no title)"
 		if r.left_over != "" && r.left_over != title do r.dev.iphone.left_over += 1
-		if button >= 0 && r.left_over == title do button = -1
-		if button >= 0 do r.left_over = strings.clone(title, r.alloc)
+		if r.left_over != title do r.left_presses = 0
+		if button >= 0 && r.left_presses == 3 do button = -1
+		if button >= 0 do r.left_over, r.left_presses = strings.clone(title, r.alloc), r.left_presses + 1
 		else do r.left_over = ""
 	}
 	if button < 0 do return false, true
@@ -623,8 +625,8 @@ iphone_alert_parts :: proc(nodes: []H_Node, alert: int) -> (said: string, button
 iphone_left_over :: proc(nodes: []H_Node) -> (alert, button: int) {
 	DECIDES :: []string {
 		"trust", "password", "passcode", "apple account", "apple id", "icloud", "sign in", "pay", "purchase", "subscri", "delete", "erase",
-		"remove", "install", "update", "reset", "emergency", "sos", "verification", "share", "pair", "request", "connect", "join", "airdrop",
-		"would like", "wants to",
+		"remove", "install", "update", "reset", "emergency", "sos", "verification", "share", "airdrop",
+		"pairing", "to pair", "to connect", "to join", "would like", "wants to",
 	}
 	CLOSES :: []string{"cancel", "not now", "close", "later", "dismiss", "remind me later", "ignore"}
 	system := false
@@ -648,6 +650,7 @@ iphone_left_over :: proc(nodes: []H_Node) -> (alert, button: int) {
 keeps_drags :: proc(class: string) -> bool {
 	switch class {
 	case "Switch", "Toggle": return true
+	case "TabBar", "Toolbar", "NavigationBar": return true // over a list, and no part of it
 	case "ElementType33", "ElementType37", "ElementType38", "ElementType39": return true // slider, segmented control, picker, its wheel
 	case "ElementType51", "ElementType79": return true // date picker, stepper
 	}
@@ -731,6 +734,7 @@ iphone_place_drag :: proc(r: ^Runner, dir: Swipe_Dir, to: i32, attempt: int) -> 
 // has a way to go. Lists that leave no such place are passed over. After the outermost, this one again.
 iphone_drag_area :: proc(nodes: []H_Node, list, out: int, x, w, h: i32, dir: Swipe_Dir) -> [4]i32 {
 	LEAST :: 40 // high enough for a finger
+	HOME :: 40 // iOS's own at the bottom: a drag up from there leaves the app
 	shows :: proc(n: H_Node, w, h: i32) -> [4]i32 { return {max(n.left, 0), max(n.top, 0), min(n.right, w), min(n.bottom, h)} }
 	areas: [8][4]i32
 	areas[0] = shows(nodes[list], w, h)
@@ -740,7 +744,8 @@ iphone_drag_area :: proc(nodes: []H_Node, list, out: int, x, w, h: i32, dir: Swi
 		a := shows(nodes[k], w, h)
 		if x < a[0] || x >= a[2] do continue
 		free := a
-		if dir == .Up do free[1] = max(a[1], inner[3]); else do free[3] = min(a[3], inner[1])
+		if dir == .Up do free[1], free[3] = max(a[1], inner[3]), min(a[3], h - HOME)
+		else do free[3] = min(a[3], inner[1])
 		inner = a
 		if free[3] - free[1] < LEAST do continue
 		areas[n] = free

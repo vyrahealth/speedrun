@@ -143,6 +143,7 @@ iphone_left_over_alert :: proc(t: ^testing.T) {
 	picks(t, -1, IOS, "Apple Account Verification", "Enter the password for jane@example.com", "Settings", "Not Now")
 	picks(t, -1, IOS, "iOS 27.3 is ready", "", "Install Now", "Later")
 	picks(t, -1, IOS, "Allow “App” to access your camera?", "", "Cancel", "Allow")
+	picks(t, 4, IOS, "Cellular Data is Turned Off", "An Internet connection is required", "Settings", "Cancel")
 	picks(t, -1, IOS, "Bluetooth Pairing Request", "", "Cancel", "Pair")
 	picks(t, -1, "", "Log out?", "", "Cancel", "Log out") // the app's own
 }
@@ -225,7 +226,7 @@ iphone_list_in_a_page :: proc(t: ^testing.T) {
 		testing.expect_value(t, iphone_drag_area(nodes, 4, out, 200, 400, 900, dir), want, loc)
 	}
 	area(t, nodes, 0, .Up, {20, 300, 380, 700})
-	area(t, nodes, 1, .Up, {0, 700, 400, 900})
+	area(t, nodes, 1, .Up, {0, 700, 400, 860})
 	area(t, nodes, 1, .Down, {0, 100, 400, 300})
 	area(t, nodes, 2, .Up, {20, 300, 380, 700})
 	nodes[4].bottom = 1000 // nothing of the page shows below it

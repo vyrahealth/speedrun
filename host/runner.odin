@@ -139,6 +139,7 @@ Runner :: struct {
 	notifications:        string, // iOS: "allow" or "deny" answers the notification alert (system.odin)
 	starting:             bool, // Fork: no step of the flow has been run yet
 	left_over:            string, // Fork: the alert from before it whose button was pressed last (iphone_left_over)
+	left_presses:         int, // and how often
 	prompts:              []Env_Pair, // Fork: a real iPhone: the permissions last set, for its prompts (iphone.odin)
 	settle_due:           bool, // a change's settle put off until a command needs the screen
 	launch_due:           string, // the app launched, its UI not waited for yet (exec)
