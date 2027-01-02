@@ -56,6 +56,15 @@ after it. Speedrun closes it with Cancel, Not Now, Close, Later, Dismiss, Remind
 says so at the run's end. It never touches one about trust, a password, an account, paying, installing or
 deleting. An alert that comes up during a flow is that flow's, and fails it if the flow does not expect it.
 
+## A screen no tool can read
+
+iOS can switch off the reading of an app's screen once the app was installed again, for every test tool.
+The app is in order, and each flow fails on its first step. Only a restart of the phone has been seen to
+help. Speedrun starts its helper again first. With `--restart-phone` it then restarts the iPhone (about a
+minute, twice in a run at most) and goes on with the next flow. Without it, or when that does not help,
+every flow left fails at once with an error that starts with "Not run:". The phone must come back without
+a passcode.
+
 ## "Unable to Verify App"
 
 iOS asks Apple about a freshly installed test build at its first start, so after every `clearState`.

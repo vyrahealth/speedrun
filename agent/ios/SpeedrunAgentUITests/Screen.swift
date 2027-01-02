@@ -193,17 +193,35 @@ final class Screen {
     /// connection close).
     static let snapshotBudgetSeconds = 20.0
 
+    /// Fork: a real iPhone: the last read was iOS's own screen because iOS lets nobody read the app's.
+    /// It can switch that off after an app was installed again, for every test tool and until the phone
+    /// is restarted. The app is in front and in order, and only its elements are out of reach.
+    private var blind = false
+    private static let blindSeconds = 8.0 // an app that is just starting says the same for a moment
+
+    private static func isBlindness(_ error: Error) -> Bool {
+        let s = String(describing: error) + error.localizedDescription
+        return s.contains("kAXErrorAPIDisabled") || s.contains("kAXErrorServerNotFound")
+    }
+
     private func snapshotForeground() throws -> XCUIElementSnapshot {
+        blind = false
         let first = foregroundApp()
         if let s = try? first.snapshot() { return withText(s, of: first) }
         foreground = nil
         foregroundID = ""
         let deadline = Date().addingTimeInterval(Self.snapshotBudgetSeconds)
+        var blindSince: Date? // Fork
         repeat {
             let app = foregroundApp()
-            if let s = try? app.snapshot() { return withText(s, of: app) }
+            do { return withText(try app.snapshot(), of: app) } catch {
+                if RealPhone.on, app != springboard, Self.isBlindness(error) { blindSince = blindSince ?? Date() } else { blindSince = nil }
+            }
             if app == springboard || app.state != .runningForeground { break }
+            if let since = blindSince, Date().timeIntervalSince(since) >= Self.blindSeconds { blind = true; break }
         } while Date() < deadline
+        foreground = blind ? nil : foreground
+        foregroundID = blind ? "" : foregroundID
         return try springboard.snapshot()
     }
 
@@ -429,7 +447,7 @@ final class Screen {
         w.u8(flags)
         // Fork: iOS's own screen, with its alerts over the app, is told from the app's by its root's id.
         let system = RealPhone.on && depth == 0 && s.elementType == .application && foregroundID.isEmpty
-        w.str(text); w.str(s.label); w.str(system ? "com.apple.springboard" : s.identifier); w.str(Self.typeName(s.elementType))
+        w.str(text); w.str(s.label); w.str(system ? "com.apple.springboard" + (blind ? ".blind" : "") : s.identifier); w.str(Self.typeName(s.elementType))
         w.str(s.placeholderValue ?? ""); w.str("")
         w.u16(0) // drawing order: unknown (iOS orders by place; its hit test says what is on top)
         count += 1

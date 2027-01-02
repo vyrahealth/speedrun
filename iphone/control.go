@@ -178,6 +178,8 @@ func (p *phone) do(q request) (a reply) {
 		err = p.setLocation(place{q.Lat, q.Lon})
 	case "helper":
 		a.Ended, a.Refused = p.helperEnded(), p.refused.Load()
+	case "reboot":
+		err = p.reboot()
 	case "restart":
 		p.stopHelper()
 		if err = p.open(); err == nil {

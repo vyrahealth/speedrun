@@ -68,7 +68,8 @@ speedrun's own:
   --env-file <file>          KEY=VALUE lines, for values that belong on no command line
 A real iPhone on USB (docs/iphone.md):
   --iphone-helper <file>     speedrun's helper, signed for your team (agent/ios/build-iphone.sh)
-  --app-file <app.ipa>       the app under test: clearState installs it again`
+  --app-file <app.ipa>       the app under test: clearState installs it again
+  --restart-phone            restart the iPhone when iOS no longer lets its screen be read`
 
 // Fork: --env-file's KEY=VALUE lines. A command line can be read by every user of the machine.
 @(private = "file")
@@ -152,6 +153,8 @@ run_test_cli :: proc(args: []string, global_platform, global_device: string) -> 
 			iphone_helper = value
 		case "--app-file": // Fork
 			iphone_app_file = value
+		case "--restart-phone": // Fork
+			iphone_may_restart = true
 		case "--config":
 			o.config = value
 		case "--format":
@@ -653,6 +656,7 @@ run_shards :: proc(o: ^Test_Options, plan: ^Plan, requested: int, debug_dir: str
 		for e in o.env[o.env_file_n:] do append(&args, "-e", fmt.aprintf("%s=%s", e.key, e.value))
 		if iphone_helper != "" do append(&args, "--iphone-helper", iphone_helper)
 		if iphone_app_file != "" do append(&args, "--app-file", iphone_app_file)
+		if iphone_may_restart do append(&args, "--restart-phone")
 		append(&args, ..chunks[k][:])
 		p, err := os.process_start({command = args[:], stdout = os.stdout, stderr = os.stderr})
 		if err != nil {

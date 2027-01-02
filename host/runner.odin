@@ -140,6 +140,7 @@ Runner :: struct {
 	starting:             bool, // Fork: no step of the flow has been run yet
 	left_over:            string, // Fork: the alert from before it whose button was pressed last (iphone_left_over)
 	left_presses:         int, // and how often
+	not_run:              string, // Fork: why the phone could not go on with this step (iphone_sees)
 	prompts:              []Env_Pair, // Fork: a real iPhone: the permissions last set, for its prompts (iphone.odin)
 	settle_due:           bool, // a change's settle put off until a command needs the screen
 	launch_due:           string, // the app launched, its UI not waited for yet (exec)
@@ -216,6 +217,11 @@ run_flow :: proc(c: ^Conn, dev: ^Device, path: string, opts: Run_Options, alloc:
 		return
 	}
 	if flow.name != "" do result.name = strings.clone(flow.name, alloc)
+	if why := iphone_given_up(dev); why != "" { // Fork
+		if !opts.silent do fmt.eprintln(why)
+		result.error = strings.clone(why, alloc)
+		return
+	}
 	if flow.web && dev.platform != .Web {
 		err := fmt.tprintf("%s is a web flow (url: %s): it runs in the browser, with --platform web", flow_file_name(path), flow.app_id)
 		if !opts.silent do fmt.eprintln(err)
@@ -250,8 +256,9 @@ run_flow :: proc(c: ^Conn, dev: ^Device, path: string, opts: Run_Options, alloc:
 	first := read_screen(&r)
 	r.starting = false
 	if !first {
-		if !opts.silent do fmt.eprintln("could not read the screen")
-		result.error = strings.clone("could not read the screen", alloc)
+		why := r.not_run if r.not_run != "" else "could not read the screen" // Fork: not_run
+		if !opts.silent do fmt.eprintln(why)
+		result.error = strings.clone(why, alloc)
 		return
 	}
 
@@ -504,7 +511,9 @@ run_list :: proc(r: ^Runner, cmds: []Cmd, section := "", mutated: ^bool = nil) -
 		// The agent's connection lost (it crashed, or closed it on an error, as a just-booted
 		// CI simulator has shown): connected again, the agent started again if it has to be,
 		// and the command run again. A sub-flow's or a repeat's own commands are.
-		if msg, failed := err.?; failed && msg == AGENT_LOST && r.reconnects < MAX_RECONNECTS {
+		if msg, failed := err.?; failed && msg == AGENT_LOST && r.not_run != "" { // Fork: iphone_sees
+			err, r.not_run = r.not_run, ""
+		} else if failed && msg == AGENT_LOST && r.reconnects < MAX_RECONNECTS {
 			#partial switch _ in c.data {
 			case Run_Flow, Repeat, Retry:
 			case:
@@ -3891,6 +3900,7 @@ read_screen :: proc(r: ^Runner) -> bool {
 	after_settle := r.settled_unread
 	r.settled_unread = false
 	if !read_screen_once(r) do return false
+	if r.dev.iphone != nil && !iphone_sees(r) do return false // Fork
 	// Android: an app whose UI thread is blocked (hanging, or a device starved of memory) does
 	// not answer the read's calls, and the agent stops at the first, 5 s on: that window is in
 	// the read in part. Read again until the app answers, up to STALLED_READ_MAX_MS, rather
@@ -3972,7 +3982,6 @@ app_hash :: proc(r: ^Runner) -> u64 {
 	return hash
 }
 
-@(private = "file")
 read_screen_once :: proc(r: ^Runner) -> bool {
 	virtual.arena_free_all(&r.screen_arena)
 	alloc := virtual.arena_allocator(&r.screen_arena)

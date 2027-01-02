@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/danielpaulus/go-ios/ios"
+	"github.com/danielpaulus/go-ios/ios/diagnostics"
 	"github.com/danielpaulus/go-ios/ios/forward"
 	"github.com/danielpaulus/go-ios/ios/golog"
 	"github.com/danielpaulus/go-ios/ios/instruments"
@@ -123,6 +124,35 @@ func (p *phone) open() error {
 		return p.setLocation(*p.at)
 	}
 	return nil
+}
+
+// How long a restart may take: the phone is gone from USB within seconds and back in about a minute, and
+// its developer services come a little later.
+const (
+	rebootGone = 30 * time.Second
+	rebootBack = 4 * time.Minute
+)
+
+// reboot restarts the phone and the helper on it.
+func (p *phone) reboot() error {
+	p.stopHelper()
+	p.shut()
+	if err := diagnostics.Reboot(p.usb); err != nil {
+		return fmt.Errorf("cannot restart iPhone %s: %w", p.udid, err)
+	}
+	for end := time.Now().Add(rebootGone); time.Now().Before(end); time.Sleep(500 * time.Millisecond) {
+		if _, err := onUSB(p.udid); err != nil {
+			break
+		}
+	}
+	var err error
+	for end := time.Now().Add(rebootBack); time.Now().Before(end); time.Sleep(3 * time.Second) {
+		if err = p.open(); err == nil {
+			p.startHelper()
+			return nil
+		}
+	}
+	return fmt.Errorf("iPhone %s did not come back after its restart: %w", p.udid, err)
 }
 
 // shut closes the tunnel and what goes through it.

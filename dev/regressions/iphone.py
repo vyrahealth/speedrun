@@ -42,7 +42,9 @@ class Phone:
 
     def nodes(self):
         root = lambda label, id: (0, (0, 0, 390, 844), "", label, id, "Application")
-        if self.alerts:
+        if self.s.get("blind") and self.front == "app":  # until what the scene names was done: restart, reboot, or never
+            yield root(" ", IOS + ".blind")
+        elif self.alerts:
             title, text, buttons = self.alerts[0]
             yield root(" ", IOS)
             yield 1, (40, 300, 350, 560), "", title, "", "Alert"
@@ -135,6 +137,12 @@ def control(phone, c, take):
         q = json.loads(take(struct.unpack(">I", take(4))[0]))
         with phone.lock:
             a = {"error": phone.launch() if q["op"] == "launch" else ""}
+            if q["op"] in ("restart", "reboot"):
+                phone.log(again=q["op"])
+                if phone.s.get("blind") == q["op"]:
+                    phone.s["blind"] = None
+                if q["op"] == "reboot":
+                    phone.front = IOS
         b = json.dumps(a).encode()
         c.sendall(struct.pack(">I", len(b)) + b)
 
@@ -186,7 +194,7 @@ ACCOUNT = ("Apple Account Verification", "Enter the password for “jane@example
 OWN = ("Could not save to your photo library", "", ("OK",))
 
 
-def check(speedrun, name, scene, passes, launches, pressed, says=(), never=(), launch="launchApp", then="assertVisible: Hello", swipes=None):
+def check(speedrun, name, scene, passes, launches, pressed, says=(), never=(), launch="launchApp", then="assertVisible: Hello", swipes=None, more=(), again=None):
     with tempfile.TemporaryDirectory() as d:
         flow, log = os.path.join(d, "flow.yaml"), os.path.join(d, "log")
         open(log, "w").close()
@@ -195,7 +203,7 @@ def check(speedrun, name, scene, passes, launches, pressed, says=(), never=(), l
         env = {**os.environ, "SPEEDRUN_IPHONE_BRIDGE": os.path.abspath(__file__), "FAKE_SCENE": json.dumps(scene), "FAKE_LOG": log,
                "SPEEDRUN_NO_UPDATE_CHECK": "1"}
         t = time.time()
-        r = subprocess.run([speedrun, "test", "--platform", "ios", "--device", UDID, "--plain", "--debug-output", os.path.join(d, "debug"), flow],
+        r = subprocess.run([speedrun, "test", "--platform", "ios", "--device", UDID, "--plain", "--debug-output", os.path.join(d, "debug"), *more, flow],
                            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
         seen = [json.loads(l) for l in open(log)]
     got = (r.returncode == 0, sum("launch" in e for e in seen), [e["press"] for e in seen if "press" in e])
@@ -203,6 +211,9 @@ def check(speedrun, name, scene, passes, launches, pressed, says=(), never=(), l
         launches, pressed = max(got[1], 10), ["Cancel"] * len(got[2])
     wrong = [f"got (passed, starts, presses) {got}"] if got != (passes, launches, pressed) else []
     went = [e["swipe"] for e in seen if "swipe" in e]
+    tried = [e["again"] for e in seen if "again" in e]
+    if again is not None and tried != again:
+        wrong.append(f"got {tried}")
     if swipes is not None and went != swipes:
         wrong.append(f"got the list scrolled to {went}")
     wrong += [f"does not say {s!r}" for s in says if not re.search(s, r.stdout)] + [f"says {s!r}" for s in never if re.search(s, r.stdout)]
@@ -236,6 +247,16 @@ def main():
         check(sr, "at the list's end an element is taken where it is", {"rows": 12}, True, 1, [], then=center(20000), swipes=[0, 0]),
         check(sr, "not while the list is still loading", {"rows": 12, "later": 30}, True, 1, [], then=center(20000), swipes=[0, 368]),
         check(sr, "not under a bar", {"rows": 12, "bar": True}, False, 1, [], ["No visible element found"], then=center(5000)),
+    ]
+    retry = "retry: {maxRetries: 1, commands: [{launchApp: {}}, {assertVisible: Hello}]}"
+    ok += [
+        check(sr, "a screen that cannot be read: the helper is started again", {"blind": "restart"}, True, 1, [], again=["restart"]),
+        check(sr, "no restart of the phone unless it is allowed", {"blind": "reboot"}, False, 1, [], ["Not run: iOS lets no test tool", "--restart-phone"],
+              again=["restart"]),
+        check(sr, "the phone is restarted, and a retry goes on", {"blind": "reboot"}, True, 2, [], ["restarting the iPhone"], launch=retry, more=["--restart-phone"],
+              again=["restart", "reboot"]),
+        check(sr, "and given up when that does not help", {"blind": "never"}, False, None, [], ["Not run: iOS lets no test tool", "did not help"],
+              launch=retry, more=["--restart-phone"]),
     ]
     if "--slow" in sys.argv:
         ok.append(check(sr, "never verified", {"refuse": 999, "alert": unverified}, False, None, None, ["Not run: ", "not a fault of the app"]))
