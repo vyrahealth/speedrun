@@ -453,7 +453,7 @@ Steady :: enum u8 {
 	Moved,   // it moved, and has come to rest: read again
 	Unknown, // no such node, or gone
 	Moving,  // still moving at the timeout
-	Keyboard, // the keyboard had just come or gone: waited for, read again
+	Keyboard, // the keyboard had just come or gone, or was sliding: waited for, read again
 }
 
 // Fork: where the list at x, y can still go: 1 back (up), 2 forward (down), 3 both, 0 nowhere or none.
@@ -467,13 +467,14 @@ op_ends :: proc(c: ^Conn, x, y: i32) -> (ends: u8, ok: bool) {
 	return body[0] if ok && len(body) > 0 else 0, ok
 }
 
-op_steady :: proc(c: ^Conn, index, gap_ms, timeout_ms, keyboard_ms: i32) -> (status: Steady, waited_us: u32, ok: bool) {
-	req: [17]byte
+op_steady :: proc(c: ^Conn, index, gap_ms, timeout_ms, keyboard_ms, bottom: i32) -> (status: Steady, waited_us: u32, ok: bool) {
+	req: [21]byte
 	req[0] = u8(Op.Steady)
 	put_i32(req[1:5], index)
 	put_i32(req[5:9], gap_ms)
 	put_i32(req[9:13], timeout_ms)
 	put_i32(req[13:17], keyboard_ms)
+	put_i32(req[17:21], bottom)
 	body: []byte
 	body, _, ok = call(c, req[:])
 	if !ok do return

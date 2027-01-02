@@ -42,6 +42,8 @@ Changed files carry a `Fork:` comment where they differ.
   count as at rest, the element in sight since the start. The first command that touches the screen still waits.
 - `host/system.odin`: on Android `launchApp` grants the app's runtime permissions in one command, side by side, and
   checks what it got. One at a time they took most of a start: 1.4 s with a dozen of them, now 0.6 s.
+- `KeyboardSlide.kt`: on Android a tap waits for a keyboard that is sliding in or out. A sheet's buttons move with
+  it, and the tap went where the button had been while the keyboard was up. Tested without a phone, like `Drag.kt`.
 
 ## Known limit
 
