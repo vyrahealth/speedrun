@@ -47,6 +47,7 @@ the two options. The helper is installed when the phone does not have this one, 
 | `setAirplaneMode`, `toggleAirplaneMode` | Not possible. Marked as not done |
 | `addMedia`, `startRecording` | Not possible. The step fails |
 | Animations | At their normal speed. `--animations fast` runs UIKit's 10x faster, as on simulators |
+| Taps on iOS's own controls | Held 100 ms, not 20: a switch on a phone now and then ignores a shorter touch |
 | Typing | iOS hides its keyboard while keys come from outside and brings it back 1.5 to 2 s later. The next step waits for it |
 
 ## Alerts from before a flow

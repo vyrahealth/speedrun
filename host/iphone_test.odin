@@ -209,6 +209,20 @@ iphone_list_drag :: proc(t: ^testing.T) {
 	begins(t, {box("ScrollView", "", 0, 600, 400, 844), box("ElementType51", "", 0, 600, 400, 790)}, 673, 760, 0, {200, 673})
 }
 
+// A button in one of iOS's own bars is UIKit's, and held as long as a switch.
+@(test)
+iphone_bars :: proc(t: ^testing.T) {
+	box :: proc(class: string, l, top, r, b: i32) -> H_Node {
+		n: H_Node
+		n.class, n.left, n.top, n.right, n.bottom = class, l, top, r, b
+		return n
+	}
+	screen := []H_Node{box("Application", 0, 0, 400, 900), box("NavigationBar", 0, 48, 400, 102), box("TabBar", 0, 813, 400, 900), box("Button", 240, 817, 319, 871)}
+	testing.expect(t, iphone_in_bar(screen, 279, 844), "a tab")
+	testing.expect(t, iphone_in_bar(screen, 42, 70), "back")
+	testing.expect(t, !iphone_in_bar(screen, 200, 500), "the page")
+}
+
 // A list inside a page that moves nothing: the page's own drag after it begins outside it.
 @(test)
 iphone_list_in_a_page :: proc(t: ^testing.T) {

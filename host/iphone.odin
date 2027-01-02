@@ -578,7 +578,7 @@ iphone_answer_alert :: proc(r: ^Runner) -> (tapped: bool, ok: bool) {
 	if r.h.nodes[alert].desc == IPHONE_NOTICE do r.dev.iphone.notices += 1
 	b := r.h.nodes[button]
 	note(r, "system alert %q: tapping %q", r.h.nodes[alert].desc, b.desc if b.desc != "" else b.text)
-	if _, tok := op_press(r.c, b.left + (b.right - b.left) / 2, b.top + (b.bottom - b.top) / 2, IOS_FRAME_TAP_MS); !tok do return false, false
+	if _, tok := op_press(r.c, b.left + (b.right - b.left) / 2, b.top + (b.bottom - b.top) / 2, frame_tap_ms(r)); !tok do return false, false
 	return true, true
 }
 
@@ -711,6 +711,16 @@ iphone_again :: proc(r: ^Runner, op: string) -> (err: string) {
 	if !ok do return "the helper does not answer"
 	r.c^ = c
 	return ""
+}
+
+// Whether the point is in one of iOS's own bars, whose buttons are UIKit's as well.
+iphone_in_bar :: proc(nodes: []H_Node, x, y: i32) -> bool {
+	for n in nodes do if x >= n.left && x < n.right && y >= n.top && y < n.bottom {
+		switch n.class {
+		case "TabBar", "NavigationBar", "Toolbar": return true
+		}
+	}
+	return false
 }
 
 // ---- where a list's drag begins ---------------------------------------------------------------------

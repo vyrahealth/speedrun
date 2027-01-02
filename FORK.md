@@ -57,7 +57,7 @@ or macOS (`docs/iphone.md`). On a simulator and on Android nothing of it runs.
   on Android (above), and a scroll turns round at the list's end. An element larger than half the
   screen is brought in by a drag of just its length, when its list can show it whole. No drag begins on a
   control that keeps it for itself (a segmented control, a slider, a wheel). Centring an element
-  ends once the list does not move any more.
+  ends once the list does not move any more. Taps on UIKit's controls are held 100 ms.
 - `host/cli.odin`: `--iphone-helper`, `--app-file`, `--restart-phone`, and `--env-file` for values that
   belong on no command line.
 - `host/iphone.odin`, `Screen.swift`, `iphone/phone.go`: a phone on which iOS lets no tool read an app's

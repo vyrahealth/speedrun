@@ -445,7 +445,7 @@ answer_notification_alert :: proc(r: ^Runner) -> (tapped: bool, ok: bool) {
 	n := r.h.nodes[pick]
 	note(r, "notification alert: tapping %q", n.desc)
 	// A system alert's button: held a display frame (IOS_FRAME_TAP_MS).
-	if _, tok := op_press(r.c, n.left + (n.right - n.left) / 2, n.top + (n.bottom - n.top) / 2, IOS_FRAME_TAP_MS); !tok do return false, false
+	if _, tok := op_press(r.c, n.left + (n.right - n.left) / 2, n.top + (n.bottom - n.top) / 2, frame_tap_ms(r)); !tok do return false, false
 	return true, true
 }
 

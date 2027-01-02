@@ -1048,7 +1048,7 @@ ios_hide_keyboard :: proc(r: ^Runner) -> Err {
 		y := n.top + (n.bottom - n.top) / 2
 		if y < r.h_px / 2 do break
 		for &b in r.h.nodes do if b.kept && has_bounds(b) && rx_full(cont, b.text) && b.top + (b.bottom - b.top) / 2 > y {
-			if _, ok := op_press(r.c, b.left + (b.right - b.left) / 2, b.top + (b.bottom - b.top) / 2, IOS_FRAME_TAP_MS); !ok do return AGENT_LOST
+			if _, ok := op_press(r.c, b.left + (b.right - b.left) / 2, b.top + (b.bottom - b.top) / 2, frame_tap_ms(r)); !ok do return AGENT_LOST
 			settle(r) or_return
 			break
 		}
@@ -1083,7 +1083,7 @@ ios_hide_keyboard :: proc(r: ^Runner) -> Err {
 			for p := n.parent; p >= 0 && !in_keyboard; p = r.h.nodes[p].parent do in_keyboard = r.h.nodes[p].class == "Keyboard"
 			if !in_keyboard do continue
 			note(r, "a Flutter app: pressing the keyboard's Done key")
-			if _, ok := op_press(r.c, n.left + (n.right - n.left) / 2, n.top + (n.bottom - n.top) / 2, IOS_FRAME_TAP_MS); !ok do return AGENT_LOST
+			if _, ok := op_press(r.c, n.left + (n.right - n.left) / 2, n.top + (n.bottom - n.top) / 2, frame_tap_ms(r)); !ok do return AGENT_LOST
 			settle(r) or_return
 			break
 		}
@@ -1274,6 +1274,7 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 		}
 	}
 	frame := frame_hold(r, d.sel == nil || in_sheet, tapped.class)
+	if r.dev.iphone != nil && iphone_in_bar(r.h.nodes[:], x, y) do frame = true // Fork: a button of UIKit's
 	before := r.h.hash
 	windows_before := len(r.h.roots)
 	app_before := r.h.app_hash
@@ -1626,6 +1627,15 @@ rest_after_drag :: proc(r: ^Runner) {
 // a system sheet's or alert's button, and a tap at a point (its target unknown) are held
 // IOS_FRAME_TAP_MS.
 IOS_FRAME_TAP_MS :: 20
+// Fork: a real iPhone: that is too near to a frame there. On an iPhone 11 a UISwitch ignored 7 of 318
+// taps held 20 ms, the whole touch delivered to the app, and none of 306 held 100 ms, taken in turns;
+// most of them on a screen that had opened for the first time a moment before. A tab of a tab bar, held
+// 10 ms, was lost as well. So UIKit's controls, those in iOS's own bars too, get WebDriverAgent's 100 ms.
+IPHONE_FRAME_TAP_MS :: 100
+
+frame_tap_ms :: proc(r: ^Runner) -> i32 {
+	return IPHONE_FRAME_TAP_MS if r.dev.iphone != nil else IOS_FRAME_TAP_MS
+}
 
 @(private = "file")
 frame_hold :: proc(r: ^Runner, unknown: bool, class: string) -> bool {
@@ -1644,11 +1654,11 @@ tap_at :: proc(r: ^Runner, x, y: i32, frame: bool, off_keyboard := false) -> Err
 		r.taps[r.taps_n % len(r.taps)] = {x, y, r.opened}
 		r.taps_n += 1
 	}
-	note(r, "tap at %d,%d%s", x, y, fmt.tprintf(" (held %d ms)", IOS_FRAME_TAP_MS) if frame else "")
+	note(r, "tap at %d,%d%s", x, y, fmt.tprintf(" (held %d ms)", frame_tap_ms(r)) if frame else "")
 	res: Action_Result
 	ok: bool
 	if frame {
-		res, ok = op_press(r.c, x, y, IOS_FRAME_TAP_MS)
+		res, ok = op_press(r.c, x, y, frame_tap_ms(r))
 	} else {
 		res, ok = op_tap(r.c, x, y, off_keyboard)
 	}
