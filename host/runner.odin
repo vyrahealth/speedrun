@@ -142,7 +142,6 @@ Runner :: struct {
 	settle_due:           bool, // a change's settle put off until a command needs the screen
 	launch_due:           string, // the app launched, its UI not waited for yet (exec)
 	launched_settle:      bool, // Fork: settle_due is a launched app's (pay_due)
-	launched_at:          time.Tick, // Fork: when the last app was launched, which the agent counts a settle from
 	launch_seen:          time.Tick, // Fork: and when a check first found its element since (condition_met), {} if none has
 	long_press_ms:        i32, // how long longPressOn holds (long_press_ms proc), 0 until known
 	condition_ms:         i64, // how long a `when:` waits (condition_timeout proc), 0 until known
@@ -567,9 +566,10 @@ reconnect :: proc(r: ^Runner) -> bool {
 
 // ---- commands -------------------------------------------------------------------------
 
-// Fork: Android: how long after a launched app's first element was seen a link goes without waiting
-// for the screen to rest.
-LINK_AFTER_LAUNCH_MS :: 1500
+// Fork: Android: how long after a launched app's first element was seen a link goes out, whether the
+// screen rests or not: that may have been a splash, just before the app takes links. Maestro sends it
+// at once. Waiting for a welcome page that never rests cost 2 s a link.
+LINK_AFTER_LAUNCH_MS :: 500
 
 // Fork: Android: until how long after a launch a check looks at least for its element on the first
 // screen. Before, the screen's rest came first, and a check with a short wait of its own looked after it.
@@ -605,15 +605,12 @@ pay_due :: proc(r: ^Runner, look := false, link := false) -> Err {
 		r.settle_due, r.launched_settle, r.launch_seen = true, no_change == 0, {}
 	}
 	if look && r.launched_settle do return nil
-	// A link reaches the app whatever is moving on its screen, once that has been there for a while.
-	// What was seen may be a splash, before the app takes links: then the settle, cut short.
+	// A link reaches the app whatever is moving on its screen, once that has been there for a moment.
 	if link && r.launched_settle && r.launch_seen != {} {
 		left := LINK_AFTER_LAUNCH_MS - int(time.duration_milliseconds(time.tick_since(r.launch_seen)))
 		r.settle_due, r.launched_settle = false, false
-		if left <= 0 do return nil
-		note(r, "a link %d ms after the app's first element: waiting for the screen, %d ms at most", LINK_AFTER_LAUNCH_MS - left, left)
-		// The agent counts a settle's time from its last action, the launch.
-		return settle(r, timeout_ms = int(us(r.launched_at) / 1000) + left, no_change_ms = no_change)
+		if left > 0 do time.sleep(time.Duration(left) * time.Millisecond)
+		return nil
 	}
 	r.settle_due, r.launched_settle = false, false
 	return settle(r, no_change_ms = no_change)
@@ -711,7 +708,6 @@ exec :: proc(r: ^Runner, c: ^Cmd) -> (mutating: bool, err: Err) {
 		if d.stop_app do _ = shell(r, "am force-stop %s", app)
 		comp := launcher(r, app) or_return
 		if !op_mark(r.c) do return true, AGENT_LOST
-		r.launched_at = time.tick_now()
 		if err := android_launch(r, comp, args); err != nil do return true, err
 		r.launch_due = strings.clone(app, r.alloc)
 		if r.launched != app do r.launched, r.launched_label = r.launch_due, ""
