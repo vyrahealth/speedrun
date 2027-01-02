@@ -69,7 +69,8 @@ speedrun's own:
 A real iPhone on USB (docs/iphone.md):
   --iphone-helper <file>     speedrun's helper, signed for your team (agent/ios/build-iphone.sh)
   --app-file <app.ipa>       the app under test: clearState installs it again
-  --restart-phone            restart the iPhone when iOS no longer lets its screen be read`
+  --restart-phone            allow a restart of the iPhone when iOS no longer lets its screen be read
+                             (never without this option)`
 
 // Fork: --env-file's KEY=VALUE lines. A command line can be read by every user of the machine.
 @(private = "file")
