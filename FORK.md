@@ -42,6 +42,8 @@ Changed files carry a `Fork:` comment where they differ.
   count as at rest, the element in sight since the start. The first command that touches the screen still waits.
 - `host/system.odin`: on Android `launchApp` grants the app's runtime permissions in one command, side by side, and
   checks what it got. One at a time they took most of a start: 1.4 s with a dozen of them, now 0.6 s.
+- `Anchors.kt`: on Android a small thing that sways by a pixel or two no longer keeps a screen from counting as at
+  rest. Taps on a page with one waited up to 10 s.
 
 ## Known limit
 
