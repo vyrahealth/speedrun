@@ -1832,6 +1832,8 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
         private var lastSignature: Long? = null
         private val ids = ArrayList<Long>(256)
         private val states = ArrayList<Long>(256)
+        private val probeNames = ArrayList<String>(256)
+        private var probeCount = 0
 
         fun reset() {
             lastState.clear()
@@ -1842,6 +1844,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
 
         /** Reads the tree: whether its signature is the previous read's. */
         fun steady(now: Long): Boolean {
+            val probeT = SystemClock.elapsedRealtimeNanos(); val probeClear = composeShown || staleNodes
             freshNodes()
             val root = ua.rootInActiveWindow
             if (root == null) {
@@ -1850,6 +1853,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
             }
             ids.clear()
             states.clear()
+            probeNames.clear()
             val alike = HashMap<Long, Int>()
             val nodes = ArrayDeque<AccessibilityNodeInfo>()
             val depths = ArrayDeque<Int>()
@@ -1874,6 +1878,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
                 st = st * 31 + (n.contentDescription?.toString()?.hashCode() ?: 0)
                 st = st * 31 + (if (n.isChecked) 1 else 0) + (if (n.isSelected) 2 else 0)
                 ids.add(id)
+                probeNames.add("${n.className} ${n.viewIdResourceName} ${n.text ?: n.contentDescription} $rect")
                 states.add(st)
                 for (i in n.childCount - 1 downTo 0) {
                     val c = child(n, i) ?: continue
@@ -1912,6 +1917,9 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
                 if (!(few && since != null && now - since >= RESTLESS_NS)) sig = sig * 31 + states[k]
             }
             val same = sig == lastSignature
+            val probeMoving = moving.filter { now - it.value < RESTLESS_NS }
+            Log.i("SRPROBE", "read ${(SystemClock.elapsedRealtimeNanos() - probeT) / 1000000} ms, ${ids.size} nodes, cleared $probeClear, moving ${moving.size} (${probeMoving.size} under 0.5 s), few $few, same $same, prevCount ${probeCount}, first new ${ids.indices.firstOrNull { moved[ids[it]] == now }?.let { probeNames[it] }}")
+            probeCount = ids.size
             lastSignature = sig
             return same
         }
@@ -2061,6 +2069,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
             Thread.sleep(5)
         }
 
+        Log.i("SRPROBE", "END status $status method $method waited ${(now - start) / 1000000} ms frames $frames events $events probes $probes")
         body.writeByte(status)
         body.writeInt(if (changed) ((last - start) / 1000).toInt() else 0)
         body.writeInt(((now - start) / 1000).toInt())
