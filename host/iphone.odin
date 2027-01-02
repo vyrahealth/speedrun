@@ -37,6 +37,9 @@ Iphone :: struct {
 	flutter:  bool, // and whether it is a Flutter app
 	app_read: bool,
 	cannot:   map[string]int, // what the phone could not do, and how often (on the heap)
+	notices:  int, // "Unable to Verify App" alerts closed
+	refused:  int, // starts of an app that iOS refused over that, however they ended
+	not_run:  int, // and those of them that it refused to the end
 }
 
 @(private = "file")
@@ -56,6 +59,7 @@ Iphone_Reply :: struct {
 	error:   string,
 	staged:  bool,
 	ended:   bool,
+	refused: bool,
 	id:      string,
 	flutter: bool,
 	found:   bool,
@@ -221,12 +225,20 @@ iphone_start :: proc(d: ^Device) -> string {
 @(private = "file")
 iphone_wait_agent :: proc(d: ^Device) -> string {
 	start := time.tick_now()
+	refused := false
 	for time.tick_since(start) < IPHONE_ANSWER_TIMEOUT {
 		if answers_ping(d.port, AGENT_PING_TIMEOUT) do return ""
-		if r, e := iphone_ask(d, {op = "helper"}); e != "" || r.ended do break
+		r, e := iphone_ask(d, {op = "helper"})
+		if r.refused { // the bridge starts it again, for so long as it says
+			if !refused do fmt.println("iOS refused to start speedrun's helper: trying again, in case the iPhone cannot ask Apple about it just now")
+			refused = true
+			start = time.tick_now()
+		}
+		if e != "" || r.ended do break
 		time.sleep(50 * time.Millisecond)
 	}
-	return fmt.tprintf("The agent did not start on the iPhone. The end of the log (%s):\n%s", d.iphone.log, indent(iphone_log_end(d.iphone.log)))
+	why := "" if !refused else " iOS refused it: the iPhone could not verify it with Apple, or does not trust who signed it (Settings > General > VPN & Device Management)."
+	return fmt.tprintf("The agent did not start on the iPhone.%s The end of the log (%s):\n%s", why, d.iphone.log, indent(iphone_log_end(d.iphone.log)))
 }
 
 @(private = "file")
@@ -300,6 +312,67 @@ iphone_cannot :: proc(r: ^Runner, what: string) {
 iphone_summary :: proc(d: ^Device) {
 	if d.iphone == nil do return
 	for what, n in d.iphone.cannot do fmt.printf("Not done on the real iPhone, %d time%s: %s\n", n, "" if n == 1 else "s", what)
+	if n := d.iphone.refused; n > 0 {
+		end := "Started again until iOS let it." if d.iphone.not_run == 0 else fmt.tprintf("iOS refused %d of them to the end: count those flows as not run.", d.iphone.not_run)
+		fmt.printf("\"Unable to Verify App\" at %d start%s: the iPhone could not verify the app with Apple, which is its connection to Apple and not a fault of the app. %s\n", n, "" if n == 1 else "s", end)
+	}
+}
+
+// ---- an app iOS cannot verify -----------------------------------------------------------------------
+
+// The first start of a freshly installed development build asks Apple about it. While the phone cannot,
+// iOS refuses the start at once and leaves an alert, "Unable to Verify App", with one button, Cancel:
+// one for each start refused, over every app until it is closed. It goes by itself once Apple answers,
+// after about 80 s where this was seen.
+IPHONE_VERIFY_WAIT :: 2 * time.Minute // how long a start is made again
+IPHONE_VERIFY_PAUSE :: 3 * time.Second // between two
+@(private = "file")
+IPHONE_ALERT_WAIT :: 3 * time.Second // how long after a refusal its alert can come
+
+Iphone_Refused :: enum {
+	No, // refused for another reason: the error stands
+	Again, // start it again
+	To_The_End,
+}
+
+// What to do about a start that failed: alert says whether the alert came, waited how long this start
+// has been tried.
+iphone_refused :: proc(alert: bool, waited: time.Duration) -> Iphone_Refused {
+	if !alert do return .No
+	return .Again if waited < IPHONE_VERIFY_WAIT else .To_The_End
+}
+
+// After a start that failed: looks for the alert and closes it (read_screen does, iphone_answer_alert).
+// again: wait over, start once more. since: when this start was first made, zero before.
+@(private = "file")
+iphone_start_again :: proc(r: ^Runner, app: string, since: ^time.Tick) -> (again: bool, err: Err) {
+	p := r.dev.iphone
+	closed := p.notices
+	for t := time.tick_now(); time.tick_since(t) < IPHONE_ALERT_WAIT; {
+		if !read_screen(r) do return false, AGENT_LOST
+		if p.notices > closed do break
+		time.sleep(200 * time.Millisecond)
+	}
+	first := since^ == {}
+	if first do since^ = time.tick_now()
+	switch iphone_refused(p.notices > closed, time.tick_since(since^)) {
+	case .No:
+		return false, nil
+	case .To_The_End:
+		p.not_run += 1
+		return false, fmt.aprintf("Not run: %s. iOS refused every start for %v.", iphone_unverified(app), IPHONE_VERIFY_WAIT, allocator = r.alloc)
+	case .Again:
+	}
+	if first do p.refused += 1
+	note(r, "%s: starting it again", iphone_unverified(app))
+	r.warning = fmt.aprintf("%s: it was started again until iOS let it", iphone_unverified(app), allocator = r.alloc)
+	time.sleep(IPHONE_VERIFY_PAUSE)
+	return true, nil
+}
+
+@(private = "file")
+iphone_unverified :: proc(app: string) -> string {
+	return fmt.tprintf("the iPhone could not verify %s with Apple (\"Unable to Verify App\"), which is its connection to Apple and not a fault of the app", app)
 }
 
 // ---- the app --------------------------------------------------------------------------------------
@@ -316,7 +389,6 @@ iphone_launch :: proc(r: ^Runner, app: string, d: Launch_App, perms: []Env_Pair,
 		debug_step(r, "clear state", &t)
 	}
 	set_permissions(r, app, perms) or_return
-	if !op_mark(r.c) do return AGENT_LOST
 	list := make([dynamic]string, context.temp_allocator)
 	append(&list, ..ios_launch_arguments(args))
 	env := make(map[string]string, 1, context.temp_allocator)
@@ -326,8 +398,13 @@ iphone_launch :: proc(r: ^Runner, app: string, d: Launch_App, perms: []Env_Pair,
 	}
 	// Just reinstalled, the app is not running: asked to end it all the same, iOS took 2 s more.
 	if animations == .Off do iphone_cannot(r, "--animations off. Reduce Motion is the phone's own setting: animations ran as with --animations fast")
-	if _, e := iphone_ask(r.dev, {op = "launch", bundle = app, args = list[:], env = env, kill = d.stop_app && !d.clear_state}); e != "" {
-		return fmt.aprintf("could not launch %s: %s", app, e, allocator = r.alloc)
+	since: time.Tick
+	for {
+		if !op_mark(r.c) do return AGENT_LOST
+		_, e := iphone_ask(r.dev, {op = "launch", bundle = app, args = list[:], env = env, kill = d.stop_app && !d.clear_state})
+		if e == "" do break
+		problem := fmt.aprintf("could not launch %s: %s", app, e, allocator = r.alloc)
+		if again := iphone_start_again(r, app, &since) or_return; !again do return problem
 	}
 	debug_step(r, "launch", &t)
 	r.launch_due = strings.clone(app, r.alloc)
@@ -383,11 +460,15 @@ iphone_open_link :: proc(r: ^Runner, link: string) -> Err {
 	_ = endian.put_u16(n[:], .Big, u16(len(link)))
 	append(&req, u8(Op.Open_Url), n[0], n[1])
 	append(&req, ..transmute([]byte)link)
-	body, _, ok := call(r.c, req[:])
-	if !ok do return AGENT_LOST
-	rd := Reader{b = body, ok = true}
-	if problem := rd_str(&rd, r.alloc); problem != "" do return fmt.aprintf("could not open %s: %s", link, problem, allocator = r.alloc)
-	return nil
+	since: time.Tick
+	for {
+		body, _, ok := call(r.c, req[:])
+		if !ok do return AGENT_LOST
+		rd := Reader{b = body, ok = true}
+		problem := rd_str(&rd, r.alloc)
+		if problem == "" do return nil
+		if again := iphone_start_again(r, "the app", &since) or_return; !again do return fmt.aprintf("could not open %s: %s", link, problem, allocator = r.alloc)
+	}
 }
 
 // ---- permission prompts and system alerts ---------------------------------------------------------
@@ -460,12 +541,11 @@ iphone_prompt_button :: proc(labels: []string, answer: string) -> int {
 	return -1
 }
 
-// An alert iOS leaves over the app that only says something: it takes every touch until it is
-// closed, in this flow and the ones after it. "Unable to Verify App" comes when a freshly installed
-// development build opens while the phone is offline, one for each start, and stays once it is
-// online again. Only with Cancel as its one button: that closes it and decides nothing.
+// An alert iOS leaves over the app that only says something (iphone_start_again): it takes every touch
+// until it is closed, in this flow and the ones after it. By its whole title, and only with Cancel as
+// its one button: that closes it, and trusts or allows nothing.
 @(private = "file")
-IPHONE_NOTICES :: []string{"unable to verify app"}
+IPHONE_NOTICE :: "Unable to Verify App"
 @(private = "file")
 IPHONE_SYSTEM :: "com.apple.springboard"
 
@@ -474,6 +554,7 @@ iphone_answer_alert :: proc(r: ^Runner) -> (tapped: bool, ok: bool) {
 	if len(r.h.roots) == 0 do return false, true
 	alert, button := iphone_alert(r.h.nodes[:], r.prompts[:])
 	if button < 0 do return false, true
+	if r.h.nodes[alert].desc == IPHONE_NOTICE do r.dev.iphone.notices += 1
 	b := r.h.nodes[button]
 	note(r, "system alert %q: tapping %q", r.h.nodes[alert].desc, b.desc if b.desc != "" else b.text)
 	if _, tok := op_press(r.c, b.left + (b.right - b.left) / 2, b.top + (b.bottom - b.top) / 2, IOS_FRAME_TAP_MS); !tok do return false, false
@@ -507,10 +588,8 @@ iphone_alert :: proc(nodes: []H_Node, perms: []Env_Pair) -> (alert, button: int)
 		if asks != "" {
 			if answer == "" do continue // the flow's own steps answer it
 			pick = iphone_prompt_button(labels[:], answer)
-		} else {
-			for notice in IPHONE_NOTICES {
-				if strings.has_prefix(strings.to_lower(n.desc, context.temp_allocator), notice) && len(labels) == 1 && strings.to_lower(labels[0], context.temp_allocator) == "cancel" do pick = 0
-			}
+		} else if n.desc == IPHONE_NOTICE && len(labels) == 1 && labels[0] == "Cancel" {
+			pick = 0
 		}
 		if pick >= 0 do return i, buttons[pick]
 	}

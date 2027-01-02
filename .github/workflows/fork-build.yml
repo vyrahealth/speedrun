@@ -66,6 +66,7 @@ jobs:
           tar -xzf dist/speedrun-*-linux-*.tar.gz -C "$RUNNER_TEMP"
           SPEEDRUN_NO_UPDATE_CHECK=1 "$RUNNER_TEMP"/speedrun-*-linux-*/speedrun --version
           "$RUNNER_TEMP"/speedrun-*-linux-*/speedrun-iphone 2>&1 | grep -q '^usage: speedrun-iphone'
+          python3 dev/regressions/iphone.py "$RUNNER_TEMP"/speedrun-*-linux-*/speedrun
           ls -l dist; cat dist/*.sha256
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

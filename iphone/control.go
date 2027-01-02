@@ -31,6 +31,7 @@ type reply struct {
 	Error   string `json:"error"`
 	Staged  bool   `json:"staged"`  // clear: the app was already on the phone
 	Ended   bool   `json:"ended"`   // helper: its test is not running any more
+	Refused bool   `json:"refused"` // helper: iOS refused its last start
 	ID      string `json:"id"`      // app: the file's app id
 	Flutter bool   `json:"flutter"` // app
 	Found   bool   `json:"found"`   // installed
@@ -173,7 +174,7 @@ func (p *phone) do(q request) (a reply) {
 	case "location":
 		err = p.setLocation(place{q.Lat, q.Lon})
 	case "helper":
-		a.Ended = p.helperEnded()
+		a.Ended, a.Refused = p.helperEnded(), p.refused.Load()
 	case "restart":
 		p.stopHelper()
 		if err = p.open(); err == nil {

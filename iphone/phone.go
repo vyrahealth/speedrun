@@ -41,6 +41,7 @@ type phone struct {
 	staged  *stager
 	where   *instruments.LocationSimulationService
 	at      *place             // the last one set, for a tunnel opened again
+	refused atomic.Bool        // iOS refused the helper's start, which is made again
 	stop    context.CancelFunc // ends the helper's test
 	stopped chan struct{}      // closed once it has ended
 }
@@ -180,18 +181,59 @@ func (p *phone) startHelper() {
 	listener := testmanagerd.NewTestListener(p.log, p.log, os.TempDir())
 	go func() {
 		defer close(stopped)
-		_, err := testmanagerd.RunTestWithConfig(ctx, testmanagerd.TestConfig{
-			BundleId:           p.helper.bundle,
-			TestRunnerBundleId: p.helper.bundle,
-			XctestConfigName:   p.helper.xctest,
-			Env:                p.env,
-			Device:             p.remote,
-			Listener:           listener,
+		err := untilVerified(ctx, verifyWait, verifyPause, func() error {
+			p.refused.Store(false)
+			_, err := testmanagerd.RunTestWithConfig(ctx, testmanagerd.TestConfig{
+				BundleId:           p.helper.bundle,
+				TestRunnerBundleId: p.helper.bundle,
+				XctestConfigName:   p.helper.xctest,
+				Env:                p.env,
+				Device:             p.remote,
+				Listener:           listener,
+			})
+			p.refused.Store(refusal(err))
+			return err
 		})
 		if err != nil {
 			golog.Error("the helper's test ended", "error", err)
 		}
 	}()
+}
+
+// A development build is refused while the phone cannot ask Apple about it, in the same words as one
+// it will never take. So a refused helper is started again for a while. (The app under test is
+// speedrun's own to start again: it sees the alert iOS leaves.)
+const (
+	verifyWait  = 2 * time.Minute
+	verifyPause = 3 * time.Second
+)
+
+func refusal(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := err.Error()
+	for _, words := range []string{"explicitly trusted", "RequestDenied", "invalid code signature"} {
+		if strings.Contains(s, words) {
+			return true
+		}
+	}
+	return false
+}
+
+func untilVerified(ctx context.Context, wait, pause time.Duration, start func() error) error {
+	for end := time.Now().Add(wait); ; {
+		err := start()
+		if !refusal(err) || time.Now().After(end) {
+			return err
+		}
+		golog.Warn("iOS refused the helper, starting it again", "error", err)
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(pause):
+		}
+	}
 }
 
 // helperEnded says why the helper is not running, "" while it is.
@@ -359,7 +401,7 @@ func explain(err error) error {
 	switch {
 	case strings.Contains(s, "not available in RSD"), strings.Contains(s, "developer image"), strings.Contains(s, "InvalidService"):
 		return fmt.Errorf("%w\nThe iPhone has no developer disk image mounted: open it once in Xcode (Window, Devices), or run `ios image auto` from go-ios. A restart of the phone unmounts it", err)
-	case strings.Contains(s, "not been explicitly trusted"), strings.Contains(s, "RequestDenied"), strings.Contains(s, "invalid code signature"):
+	case refusal(err):
 		return fmt.Errorf("%w\nThe iPhone does not trust who signed the app: Settings > General > VPN & Device Management, or the iPhone is offline and cannot ask Apple", err)
 	}
 	return err

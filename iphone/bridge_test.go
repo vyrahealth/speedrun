@@ -3,11 +3,14 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/danielpaulus/go-ios/ios"
 	"github.com/danielpaulus/go-ios/ios/instruments"
@@ -135,5 +138,26 @@ func TestPidOf(t *testing.T) {
 	}
 	if pid := pidOf(running[:2], "/var/containers/Bundle/Application/X/App.app", "App"); pid != 0 {
 		t.Fatalf("pid %d, want none", pid)
+	}
+}
+
+func TestUntilVerified(t *testing.T) {
+	no := errors.New("its profile has not been explicitly trusted by the user")
+	for _, c := range []struct {
+		name  string
+		wait  time.Duration
+		says  []error
+		calls int
+		ok    bool
+	}{
+		{"verified the third time", time.Minute, []error{no, no, nil}, 3, true},
+		{"another error", time.Minute, []error{errors.New("no such app"), nil}, 1, false},
+		{"never", -time.Second, []error{no, nil}, 1, false},
+	} {
+		calls := 0
+		err := untilVerified(context.Background(), c.wait, 0, func() error { calls++; return c.says[calls-1] })
+		if calls != c.calls || (err == nil) != c.ok {
+			t.Errorf("%s: %d starts and %v, want %d", c.name, calls, err, c.calls)
+		}
 	}
 }

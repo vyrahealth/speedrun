@@ -2,6 +2,7 @@
 package speedrun
 
 import "core:testing"
+import "core:time"
 
 @(test)
 iphone_ids :: proc(t: ^testing.T) {
@@ -83,8 +84,45 @@ iphone_alerts :: proc(t: ^testing.T) {
 	testing.expect_value(t, [2]int{alert, button}, [2]int{1, 4})
 	_, button = iphone_alert(ios, {{"all", "allow"}, {"camera", "deny"}})
 	testing.expect_value(t, button, 3)
-	_, button = iphone_alert({node(0, "Application", " ", "com.apple.springboard"), node(1, "Alert", "Unable to Verify App"), node(2, "Button", "Cancel")}, {})
-	testing.expect_value(t, button, 2)
+}
+
+// The alert of an app iOS could not verify is closed with Cancel, and nothing else ever is tapped for it.
+@(test)
+iphone_unverified_alert :: proc(t: ^testing.T) {
+	screen :: proc(root, title: string, buttons: ..string) -> []H_Node {
+		n := make([dynamic]H_Node, context.temp_allocator)
+		add :: proc(n: ^[dynamic]H_Node, depth: u16, class, desc: string, id := "") {
+			h: H_Node
+			h.depth, h.class, h.desc, h.id = depth, class, desc, id
+			append(n, h)
+		}
+		add(&n, 0, "Application", " ", root)
+		add(&n, 1, "Alert", title)
+		add(&n, 2, "StaticText", "An Internet connection is required to verify trust of the developer “Apple Development: Jane Doe (ABCDE12345)”. This app will not be available until verified.")
+		for b in buttons do add(&n, 2, "Button", b)
+		return n[:]
+	}
+	IOS :: "com.apple.springboard"
+	picks :: proc(t: ^testing.T, nodes: []H_Node, want: int, loc := #caller_location) {
+		_, button := iphone_alert(nodes, {{"all", "allow"}})
+		testing.expect_value(t, button, want, loc)
+	}
+	picks(t, screen(IOS, "Unable to Verify App", "Cancel"), 3)
+	picks(t, screen(IOS, "Unable to Verify App", "Trust", "Cancel"), -1)
+	picks(t, screen(IOS, "Unable to Verify App", "Cancel", "Allow"), -1)
+	picks(t, screen(IOS, "Unable to Verify App", "Trust"), -1)
+	picks(t, screen(IOS, "Unable to Verify App Update", "Cancel"), -1)
+	picks(t, screen(IOS, "Untrusted Developer", "Cancel"), -1)
+	picks(t, screen("", "Unable to Verify App", "Cancel"), -1) // the app's own
+}
+
+@(test)
+iphone_refused_start :: proc(t: ^testing.T) {
+	testing.expect_value(t, iphone_refused(false, 0), Iphone_Refused.No)
+	testing.expect_value(t, iphone_refused(false, time.Hour), Iphone_Refused.No)
+	testing.expect_value(t, iphone_refused(true, 0), Iphone_Refused.Again)
+	testing.expect_value(t, iphone_refused(true, 80 * time.Second), Iphone_Refused.Again)
+	testing.expect_value(t, iphone_refused(true, IPHONE_VERIFY_WAIT), Iphone_Refused.To_The_End)
 }
 
 @(test)

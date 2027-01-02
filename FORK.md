@@ -58,6 +58,7 @@ or macOS (`docs/iphone.md`). On a simulator and on Android nothing of it runs.
   phone's keyboard, which iOS hides for keys from outside, is back; whether an element holds still;
   links; frames of views another process draws. Small changes in `Agent`, `Input`, `Ops`, `Screen`
   and `Settle.swift` use them.
+- `dev/regressions/iphone.py`: added. Plays a phone whose iOS cannot verify the app, and its alerts.
 - `agent/ios/build-iphone.sh`: added. Builds the agent for a phone, signed for the user's own team.
 - `build.sh`, `package.sh`, `.github/workflows/fork-build.yml`, `NOTICE`: the bridge and its licences.
 

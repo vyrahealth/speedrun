@@ -49,5 +49,10 @@ the two options. The helper is installed when the phone does not have this one, 
 | Animations | At their normal speed. `--animations fast` runs UIKit's 10x faster, as on simulators |
 | Typing | iOS hides its keyboard while keys come from outside and brings it back 1.5 to 2 s later. The next step waits for it |
 
-An alert that iOS leaves over the app when a test build opens while the phone is offline ("Unable to
-Verify App") is closed with its only button, Cancel.
+## "Unable to Verify App"
+
+iOS asks Apple about a freshly installed test build at its first start, so after every `clearState`.
+When the phone cannot reach Apple, iOS refuses the start and leaves this alert over every app. Speedrun
+closes it with its only button, Cancel, which trusts nothing, and starts the app again for up to 2
+minutes. The step then carries a warning, and the run counts such starts at its end. An app iOS refuses
+to the end fails with an error that starts with "Not run:". It is the phone's connection, not your app.
