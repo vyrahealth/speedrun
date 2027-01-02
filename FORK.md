@@ -34,6 +34,8 @@ Changed files carry a `Fork:` comment where they differ.
 - `Agent.kt`, `host/runner.odin`: on Android a scroll's drags end with a finger lift, no longer with
   a CANCEL, when they left the list at an end, and a tap waits until half a second after the last
   drag. A list pulled past its end took the next tap for a touch that stops it, and it was lost.
+  A list that had nothing to scroll when the screen was read is asked again: a chat filled meanwhile. The rule is
+  in `Drag.kt`, tested without a phone (`./gradlew testDebugUnitTest` in `agent/android`).
 - `host/runner.odin`: on Android a card drawn under an element no longer counts as covering it.
 
 ## Known limit

@@ -39,6 +39,10 @@ jobs:
           tar -xzf "$RUNNER_TEMP/odin.tar.gz" -C "$RUNNER_TEMP"
           dirname "$(find "$RUNNER_TEMP" -maxdepth 3 -name odin -type f | head -1)" >> "$GITHUB_PATH"
 
+      - name: Test the Android helper
+        working-directory: agent/android
+        run: ./gradlew -q testDebugUnitTest
+
       - name: Build and package
         run: |
           export SPEEDRUN_VERSION="$(git describe --tags --match 'v*' --long)"
