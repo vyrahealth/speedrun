@@ -273,6 +273,8 @@ def main():
         check(sr, "a screen that cannot be read for a moment", {"blind": 2}, True, 1, [], never=["Not run"], again=[]),
         check(sr, "no restart of the phone unless it is allowed", {"blind": "reboot"}, False, 1, [], [unread, "--restart-phone"], again=[]),
         check(sr, "no flow passes that nobody could look at", {"blind": "reboot"}, False, 1, [], [unread], then=maybe, again=[]),
+        check(sr, "nor one in an optional sub-flow", {"blind": "reboot"}, False, 1, [], [unread],
+              then="runFlow: {optional: true, commands: [{assertVisible: Hello}]}", again=[]),
         check(sr, "the phone is restarted, and a retry goes on", {"blind": "reboot"}, True, 2, [], ["restarting the iPhone"], launch=retry, more=restart, again=["reboot"]),
         check(sr, "and given up when that does not help", {"blind": "never"}, False, 2, [], [unread, "did not help"], launch=retry, more=restart, again=["reboot"]),
     ]

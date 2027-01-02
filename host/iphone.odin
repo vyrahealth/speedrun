@@ -44,6 +44,7 @@ Iphone :: struct {
 	refused:  int, // starts of an app that iOS refused over that, however they ended
 	not_run:  int, // and those of them that it refused to the end
 	blind:    bool, // iOS lets nobody read an app's screen, and nothing tried helped (iphone_sees)
+	blind_why: string, // what came of the restart (on the heap)
 	restarts: int, // and restarts of the phone
 	seen:     bool, // an app's screen was read since the last of those
 }
@@ -662,20 +663,24 @@ IPHONE_RESTARTS :: 2 // of the phone, in a run
 
 // After a read: whether the app's screen can be read, once all that may be tried has been. false: this
 // step cannot be done (r.not_run says why). After a restart of the phone the next one can. (A helper
-// that was started anew has not helped: it is the phone.)
-iphone_sees :: proc(r: ^Runner) -> bool {
+// that was started anew has not helped: it is the phone.) looked: it was read again until it could be.
+iphone_sees :: proc(r: ^Runner) -> (sees, looked: bool) {
 	p := r.dev.iphone
 	is_blind :: proc(r: ^Runner) -> bool { return len(r.h.roots) > 0 && r.h.nodes[r.h.roots[0]].id == IPHONE_BLIND }
+	start := time.tick_now()
 	for look := 0; is_blind(r); look += 1 {
 		if look == IPHONE_LOOKS {
 			iphone_give_up(r)
-			return false
+			return false, true
 		}
+		looked = true
 		note(r, "iOS lets nobody read the app's screen: looking again")
-		if !read_screen_once(r) do return false
+		if !read_screen_once(r) do return false, true
 	}
+	// The time it took is none of the time the step has for its element.
+	if looked do r.last_interaction = time.tick_add(r.last_interaction, time.tick_since(start))
 	if len(r.h.roots) > 0 && r.h.nodes[r.h.roots[0]].id != IPHONE_SYSTEM do p.seen = true
-	return true
+	return true, looked
 }
 
 @(private = "file")
@@ -689,7 +694,7 @@ iphone_give_up :: proc(r: ^Runner) {
 		if e := iphone_again(r, "reboot"); e == "" {
 			r.not_run = strings.clone(IPHONE_BLIND_WHY + ". The iPhone was restarted for the steps after this one.", r.alloc)
 			return
-		} else do note(r, "%s", e)
+		} else do p.blind_why = strings.clone(e, runtime.heap_allocator())
 	}
 	p.blind = true
 	r.not_run = strings.clone(iphone_given_up(r.dev), r.alloc)
@@ -698,7 +703,8 @@ iphone_give_up :: proc(r: ^Runner) {
 // Why no flow can be run on this phone any more, "" when they can.
 iphone_given_up :: proc(d: ^Device) -> string {
 	if d.iphone == nil || !d.iphone.blind do return ""
-	return IPHONE_BLIND_WHY + ". Restart the iPhone (--restart-phone lets speedrun do it)." if !iphone_may_restart else IPHONE_BLIND_WHY + ". Restarting the iPhone did not help."
+	if !iphone_may_restart do return IPHONE_BLIND_WHY + ". Restart the iPhone (--restart-phone lets speedrun do it)."
+	return fmt.tprintf("%s. Restarting the iPhone did not help%s%s.", IPHONE_BLIND_WHY, ": " if d.iphone.blind_why != "" else "", d.iphone.blind_why)
 }
 
 // The phone restarted, with its helper, and a connection to that.
@@ -713,14 +719,29 @@ iphone_again :: proc(r: ^Runner, op: string) -> (err: string) {
 	return ""
 }
 
-// Whether the point is in one of iOS's own bars, whose buttons are UIKit's as well.
-iphone_in_bar :: proc(nodes: []H_Node, x, y: i32) -> bool {
-	for n in nodes do if x >= n.left && x < n.right && y >= n.top && y < n.bottom {
-		switch n.class {
-		case "TabBar", "NavigationBar", "Toolbar": return true
+// Whether the element is a control of UIKit's, or in one of its bars, sheets or alerts: those ignore a
+// short touch now and then (IPHONE_FRAME_TAP_MS). React Native's own buttons are not, and lose a long
+// one beside a list that scrolls by itself.
+iphone_uikit :: proc(nodes: []H_Node, el: int) -> bool {
+	switch nodes[el].class {
+	case "Switch", "Toggle", "CheckBox": return true
+	}
+	if strings.has_prefix(nodes[el].class, "ElementType") do return true
+	for p := nodes[el].parent; p >= 0; p = nodes[p].parent {
+		switch nodes[p].class {
+		case "TabBar", "NavigationBar", "Toolbar", "Sheet", "Alert": return true
 		}
 	}
 	return false
+}
+
+// What the screen's listing has at a point: the smallest there, the later one of two alike. -1: nothing.
+iphone_at :: proc(nodes: []H_Node, x, y: i32) -> int {
+	found, least := -1, max(i64)
+	for n, k in nodes do if x >= n.left && x < n.right && y >= n.top && y < n.bottom {
+		if area := i64(n.right - n.left) * i64(n.bottom - n.top); area <= least do found, least = k, area
+	}
+	return found
 }
 
 // ---- where a list's drag begins ---------------------------------------------------------------------

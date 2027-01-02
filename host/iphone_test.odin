@@ -209,18 +209,28 @@ iphone_list_drag :: proc(t: ^testing.T) {
 	begins(t, {box("ScrollView", "", 0, 600, 400, 844), box("ElementType51", "", 0, 600, 400, 790)}, 673, 760, 0, {200, 673})
 }
 
-// A button in one of iOS's own bars is UIKit's, and held as long as a switch.
+// What is UIKit's is held longer: its switches, and what is in its bars. Not a button over a bar, by its
+// element, nor one at a point.
 @(test)
-iphone_bars :: proc(t: ^testing.T) {
-	box :: proc(class: string, l, top, r, b: i32) -> H_Node {
+iphone_uikit_controls :: proc(t: ^testing.T) {
+	box :: proc(parent: int, class: string, l, top, r, b: i32) -> H_Node {
 		n: H_Node
-		n.class, n.left, n.top, n.right, n.bottom = class, l, top, r, b
+		n.parent, n.class, n.left, n.top, n.right, n.bottom = parent, class, l, top, r, b
 		return n
 	}
-	screen := []H_Node{box("Application", 0, 0, 400, 900), box("NavigationBar", 0, 48, 400, 102), box("TabBar", 0, 813, 400, 900), box("Button", 240, 817, 319, 871)}
-	testing.expect(t, iphone_in_bar(screen, 279, 844), "a tab")
-	testing.expect(t, iphone_in_bar(screen, 42, 70), "back")
-	testing.expect(t, !iphone_in_bar(screen, 200, 500), "the page")
+	screen := []H_Node {
+		box(-1, "Application", 0, 0, 400, 900), // 0
+		box(0, "TabBar", 0, 813, 400, 900), box(1, "Other", 20, 813, 320, 875), box(2, "Button", 240, 817, 319, 871), // 3: a tab
+		box(0, "Switch", 318, 450, 381, 478), // 4
+		box(0, "Button", 20, 500, 380, 550), // 5: a React Native button
+		box(0, "Button", 20, 830, 120, 860), // 6: another, over the bar
+		box(0, "ElementType37", 20, 600, 380, 640), // 7
+	}
+	for want, k in ([]bool{false, false, true, true, true, false, false, true}) do testing.expectf(t, iphone_uikit(screen, k) == want, "node %d", k)
+	testing.expect_value(t, iphone_at(screen, 279, 844), 3)
+	testing.expect_value(t, iphone_at(screen, 60, 845), 6)
+	testing.expect_value(t, iphone_at(screen, 200, 520), 5)
+	testing.expect_value(t, iphone_at(screen, 200, 300), 0)
 }
 
 // A list inside a page that moves nothing: the page's own drag after it begins outside it.

@@ -140,6 +140,8 @@ Runner :: struct {
 	starting:             bool, // Fork: no step of the flow has been run yet
 	left_over:            string, // Fork: the alert from before it whose button was pressed last (iphone_left_over)
 	left_presses:         int, // and how often
+	hold_ms:              i32, // Fork: how long the tap being made is held, when not as upstream's (iphone_uikit)
+	unread:               bool, // Fork: a step met a screen nobody can read (iphone_sees)
 	not_run:              string, // Fork: why the phone could not go on with this step (iphone_sees)
 	prompts:              []Env_Pair, // Fork: a real iPhone: the permissions last set, for its prompts (iphone.odin)
 	settle_due:           bool, // a change's settle put off until a command needs the screen
@@ -520,8 +522,8 @@ run_list :: proc(r: ^Runner, cmds: []Cmd, section := "", mutated: ^bool = nil) -
 				if reconnect(r) do mutating, err = exec(r, &c)
 			}
 		}
-		unreadable := false // Fork: the phone, not the step: an optional one fails the flow as well
-		if msg, failed := err.?; failed && msg == AGENT_LOST && r.not_run != "" do err, unreadable = r.not_run, true
+		// Fork: the phone, not the step: an optional one, or one in an optional sub-flow, fails the flow as well.
+		if msg, failed := err.?; failed && msg == AGENT_LOST && r.not_run != "" do err, r.unread = r.not_run, true
 		rec := &r.records[seq]
 		// evalScript's description is its script as written (EvalScriptCommand keeps it).
 		if _, is_eval := c.data.(Eval_Script); !is_eval && strings.contains(rec.description, "${") {
@@ -539,7 +541,7 @@ run_list :: proc(r: ^Runner, cmds: []Cmd, section := "", mutated: ^bool = nil) -
 			rec.status = "COMPLETED"
 		case msg == SKIPPED:
 			rec.status = "SKIPPED"
-		case c.optional && !unreadable:
+		case c.optional && !r.unread:
 			rec.status, rec.error = "WARNED", msg
 		case:
 			rec.status, rec.error = "FAILED", msg
@@ -858,6 +860,7 @@ exec :: proc(r: ^Runner, c: ^Cmd) -> (mutating: bool, err: Err) {
 			m, e := run_sub(r, d.sub)
 			mutating = mutating || m
 			if e == nil || attempt >= retries do return mutating, e
+			r.unread = false // Fork: this try is made up for
 		}
 	case Screenshot:
 		file := command_output(r, "takeScreenshot", eval(r, d.path) or_return, ".png") or_return
@@ -1143,6 +1146,7 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 	}
 	center: [2]i32 // the element's center when tapped (the tap can land off it: uncovered_point)
 	in_sheet := false // iOS: the element is in a system sheet or alert (sheet_retries)
+	uikit := false // Fork: a real iPhone: the element is a control of UIKit's (iphone_uikit)
 	on_field := false // the element is a text field or holds one (field_of)
 	to_focus := false // a text field the tap should focus (the focus check after the tap)
 	field_at: [4]i32 // that field's bounds when tapped
@@ -1257,6 +1261,7 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 		if r.dev.platform == .Android do window_before = window_content(r, el)
 		f := field_of(r, el)
 		on_field = f >= 0
+		uikit = r.dev.iphone != nil && iphone_uikit(r.h.nodes[:], el)
 		if on_field && r.dev.platform != .Web && .Focused not_in r.h.nodes[f].flags {
 			to_focus = true
 			field_at = {r.h.nodes[f].left, r.h.nodes[f].top, r.h.nodes[f].right, r.h.nodes[f].bottom}
@@ -1274,7 +1279,13 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 		}
 	}
 	frame := frame_hold(r, d.sel == nil || in_sheet, tapped.class)
-	if r.dev.iphone != nil && iphone_in_bar(r.h.nodes[:], x, y) do frame = true // Fork: a button of UIKit's
+	// Fork: a tap at a point: by what the screen has there.
+	if d.sel == nil && r.dev.iphone != nil {
+		at := iphone_at(r.h.nodes[:], x, y)
+		uikit = at >= 0 && iphone_uikit(r.h.nodes[:], at)
+	}
+	r.hold_ms = IPHONE_FRAME_TAP_MS if uikit else 0
+	frame ||= uikit
 	before := r.h.hash
 	windows_before := len(r.h.roots)
 	app_before := r.h.app_hash
@@ -1654,11 +1665,11 @@ tap_at :: proc(r: ^Runner, x, y: i32, frame: bool, off_keyboard := false) -> Err
 		r.taps[r.taps_n % len(r.taps)] = {x, y, r.opened}
 		r.taps_n += 1
 	}
-	note(r, "tap at %d,%d%s", x, y, fmt.tprintf(" (held %d ms)", frame_tap_ms(r)) if frame else "")
+	note(r, "tap at %d,%d%s", x, y, fmt.tprintf(" (held %d ms)", max(r.hold_ms, IOS_FRAME_TAP_MS)) if frame else "")
 	res: Action_Result
 	ok: bool
 	if frame {
-		res, ok = op_press(r.c, x, y, frame_tap_ms(r))
+		res, ok = op_press(r.c, x, y, max(r.hold_ms, IOS_FRAME_TAP_MS))
 	} else {
 		res, ok = op_tap(r.c, x, y, off_keyboard)
 	}
@@ -3961,7 +3972,7 @@ read_screen :: proc(r: ^Runner) -> bool {
 	}
 	// Fork: a real iPhone's permission prompts and the alerts iOS leaves over the app: several can be
 	// queued behind one another.
-	if r.dev.iphone != nil {
+	for r.dev.iphone != nil {
 		for _ in 0 ..< MAX_IPHONE_ALERTS {
 			tapped, ok := iphone_answer_alert(r)
 			if !ok do return false
@@ -3969,7 +3980,9 @@ read_screen :: proc(r: ^Runner) -> bool {
 			if settle(r) != nil do return false
 			if !read_screen_once(r) do return false
 		}
-		if !iphone_sees(r) do return false
+		sees, looked := iphone_sees(r)
+		if !sees do return false
+		if !looked do break // else what came up meanwhile is answered too
 	}
 	// On iOS the notification alert is answered on hierarchy reads.
 	if r.dev.platform == .IOS && r.dev.iphone == nil && r.notifications != "" {
