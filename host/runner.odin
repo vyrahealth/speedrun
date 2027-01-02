@@ -116,6 +116,8 @@ Runner :: struct {
 	reads, read_ms_total: f64,
 	read_ms_recent:       [8]f64, // the last reads' durations (slow_read)
 	reads_timed:          u64, // Fork: how many went in there: not those of a screen still coming up (launched_settle)
+	read_ms_launch:       [8]f64, // Fork: those, for as long as there are too few others (slow_read)
+	reads_launch:         u64,
 	settled_unread:       bool, // a settle ended and the screen was not read since
 	react_native:         bool, // a settle saw the app's JavaScript threads run
 	ios_app:              string, // iOS: the app launchApp started last
@@ -564,9 +566,10 @@ reconnect :: proc(r: ^Runner) -> bool {
 
 // ---- commands -------------------------------------------------------------------------
 
-// Fork: Android: how long after a launched app's first element was seen a link goes without waiting
-// for the screen to rest.
-LINK_AFTER_LAUNCH_MS :: 1500
+// Fork: Android: how long after a launched app's first element was seen a link goes out, whether the
+// screen rests or not: that may have been a splash, just before the app takes links. Maestro sends it
+// at once. Waiting for a welcome page that never rests cost 2 s a link.
+LINK_AFTER_LAUNCH_MS :: 500
 
 // Fork: Android: until how long after a launch a check looks at least for its element on the first
 // screen. Before, the screen's rest came first, and a check with a short wait of its own looked after it.
@@ -602,15 +605,12 @@ pay_due :: proc(r: ^Runner, look := false, link := false) -> Err {
 		r.settle_due, r.launched_settle, r.launch_seen = true, no_change == 0, {}
 	}
 	if look && r.launched_settle do return nil
-	// A link reaches the app whatever is moving on its screen, once that has been there for a while.
-	// What was seen may be a splash, before the app takes links: then the settle, cut short.
+	// A link reaches the app whatever is moving on its screen, once that has been there for a moment.
 	if link && r.launched_settle && r.launch_seen != {} {
 		left := LINK_AFTER_LAUNCH_MS - int(time.duration_milliseconds(time.tick_since(r.launch_seen)))
 		r.settle_due, r.launched_settle = false, false
-		if left <= 0 do return nil
-		note(r, "a link %d ms after the app's first element: waiting for the screen, %d ms at most", LINK_AFTER_LAUNCH_MS - left, left)
-		// The agent counts a settle's time from the action, the launch.
-		return settle(r, timeout_ms = int(us(r.last_interaction) / 1000) + left, no_change_ms = no_change)
+		if left > 0 do time.sleep(time.Duration(left) * time.Millisecond)
+		return nil
 	}
 	r.settle_due, r.launched_settle = false, false
 	return settle(r, no_change_ms = no_change)
@@ -4036,7 +4036,10 @@ read_screen_once :: proc(r: ^Runner) -> bool {
 	if !any_kept do for &n in r.h.nodes do n.kept = true
 	for &n, k in r.h.nodes do if n.kept && n.parent >= 0 do append(&r.h.nodes[n.parent].children, k)
 	for root in r.h.roots do if r.h.nodes[root].kept do append(&r.h.order, ..subtree(r, root))
-	if !r.launched_settle {
+	if r.launched_settle {
+		r.read_ms_launch[int(r.reads_launch) % len(r.read_ms_launch)] = us(t) / 1000
+		r.reads_launch += 1
+	} else {
 		r.read_ms_recent[int(r.reads_timed) % len(r.read_ms_recent)] = us(t) / 1000
 		r.reads_timed += 1
 	}
@@ -4092,18 +4095,21 @@ adopt_list_content :: proc(r: ^Runner) {
 
 // The last read took over SLOW_READ_MIN_MS and SLOW_READ_FACTOR times the median of the reads
 // before it (5 at least).
+// Fork: reads of a screen still coming up are slow themselves, and count only while there are too few others.
 SLOW_READ_MIN_MS :: 150
 SLOW_READ_FACTOR :: 4
 
 @(private = "file")
 slow_read :: proc(r: ^Runner) -> (slow: bool, ms, usual: f64) {
 	n := int(r.reads_timed)
-	if n < 6 || r.launched_settle do return false, 0, 0
+	if n < 1 || r.launched_settle do return false, 0, 0
 	k := len(r.read_ms_recent)
 	ms = r.read_ms_recent[(n - 1) % k]
 	before: [dynamic]f64
 	before.allocator = context.temp_allocator
 	for i in 2 ..= min(n, k) do append(&before, r.read_ms_recent[(n - i) % k])
+	if len(before) < 5 do for i in 1 ..= min(int(r.reads_launch), k) do append(&before, r.read_ms_launch[(int(r.reads_launch) - i) % k])
+	if len(before) < 5 do return false, 0, 0
 	slice.sort(before[:])
 	usual = before[len(before) / 2]
 	return ms > SLOW_READ_MIN_MS && ms > SLOW_READ_FACTOR * usual, ms, usual
