@@ -49,6 +49,13 @@ the two options. The helper is installed when the phone does not have this one, 
 | Animations | At their normal speed. `--animations fast` runs UIKit's 10x faster, as on simulators |
 | Typing | iOS hides its keyboard while keys come from outside and brings it back 1.5 to 2 s later. The next step waits for it |
 
+## Alerts from before a flow
+
+An alert of iOS's that is over the screen when a flow begins takes every touch, in that flow and the ones
+after it. Speedrun closes it with Cancel, Not Now, Close, Later, Dismiss, Remind Me Later or Ignore, and
+says so at the run's end. It never touches one about trust, a password, an account, paying, installing or
+deleting. An alert that comes up during a flow is that flow's, and fails it if the flow does not expect it.
+
 ## "Unable to Verify App"
 
 iOS asks Apple about a freshly installed test build at its first start, so after every `clearState`.

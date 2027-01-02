@@ -38,6 +38,7 @@ Iphone :: struct {
 	app_read: bool,
 	cannot:   map[string]int, // what the phone could not do, and how often (on the heap)
 	notices:  int, // "Unable to Verify App" alerts closed
+	left_over: int, // alerts from before a flow closed (iphone_left_over)
 	refused:  int, // starts of an app that iOS refused over that, however they ended
 	not_run:  int, // and those of them that it refused to the end
 }
@@ -315,7 +316,10 @@ iphone_summary :: proc(d: ^Device) {
 	if n := d.iphone.refused; n > 0 {
 		end := "Started again until iOS let it." if d.iphone.not_run == 0 else fmt.tprintf("iOS refused %d of them to the end: count those flows as not run.", d.iphone.not_run)
 		fmt.printf("\"Unable to Verify App\" at %d start%s: the iPhone could not verify the app with Apple, which is its connection to Apple and not a fault of the app. %s\n", n, "" if n == 1 else "s", end)
+	}	if n := d.iphone.left_over; n > 0 {
+		fmt.printf("Closed %d alert%s of iOS's that %s over the screen before a flow began (each is named in its flow's debug log).\n", n, "" if n == 1 else "s", "was" if n == 1 else "were")
 	}
+
 }
 
 // ---- an app iOS cannot verify -----------------------------------------------------------------------
@@ -553,6 +557,9 @@ IPHONE_SYSTEM :: "com.apple.springboard"
 iphone_answer_alert :: proc(r: ^Runner) -> (tapped: bool, ok: bool) {
 	if len(r.h.roots) == 0 do return false, true
 	alert, button := iphone_alert(r.h.nodes[:], r.prompts[:])
+	if button < 0 && r.starting {
+		if alert, button = iphone_left_over(r.h.nodes[:]); button >= 0 do r.dev.iphone.left_over += 1
+	}
 	if button < 0 do return false, true
 	if r.h.nodes[alert].desc == IPHONE_NOTICE do r.dev.iphone.notices += 1
 	b := r.h.nodes[button]
@@ -569,21 +576,8 @@ iphone_alert :: proc(nodes: []H_Node, perms: []Env_Pair) -> (alert, button: int)
 	for n, i in nodes {
 		if n.depth == 0 do system = n.id == IPHONE_SYSTEM
 		if !system || n.class != "Alert" do continue
-		text := strings.builder_make(context.temp_allocator)
-		buttons := make([dynamic]int, 0, 4, context.temp_allocator)
-		labels := make([dynamic]string, 0, 4, context.temp_allocator)
-		for k in i + 1 ..< len(nodes) {
-			c := nodes[k]
-			if c.depth <= n.depth do break
-			if c.class == "Button" {
-				append(&buttons, k)
-				append(&labels, c.desc if c.desc != "" else c.text)
-			} else if c.class == "StaticText" {
-				strings.write_byte(&text, '\n')
-				strings.write_string(&text, c.desc if c.desc != "" else c.text)
-			}
-		}
-		answer, asks := iphone_prompt_answer(perms, n.desc, strings.to_string(text))
+		text, buttons, labels := iphone_alert_parts(nodes, i)
+		answer, asks := iphone_prompt_answer(perms, n.desc, text)
 		pick := -1
 		if asks != "" {
 			if answer == "" do continue // the flow's own steps answer it
@@ -592,6 +586,48 @@ iphone_alert :: proc(nodes: []H_Node, perms: []Env_Pair) -> (alert, button: int)
 			pick = 0
 		}
 		if pick >= 0 do return i, buttons[pick]
+	}
+	return -1, -1
+}
+
+@(private = "file")
+iphone_alert_parts :: proc(nodes: []H_Node, alert: int) -> (said: string, buttons: []int, labels: []string) {
+	text := strings.builder_make(context.temp_allocator)
+	at := make([dynamic]int, 0, 4, context.temp_allocator)
+	names := make([dynamic]string, 0, 4, context.temp_allocator)
+	for k in alert + 1 ..< len(nodes) {
+		c := nodes[k]
+		if c.depth <= nodes[alert].depth do break
+		if c.class == "Button" {
+			append(&at, k)
+			append(&names, c.desc if c.desc != "" else c.text)
+		} else if c.class == "StaticText" {
+			strings.write_byte(&text, '\n')
+			strings.write_string(&text, c.desc if c.desc != "" else c.text)
+		}
+	}
+	return strings.to_string(text), at[:], names[:]
+}
+
+// An alert of iOS's that is over the screen before a flow's first step is no business of that flow's:
+// another app, an earlier flow or iOS itself left it, and it takes every touch of this flow and of all
+// that follow. It is closed with the button that puts it off and changes nothing. Not one about
+// something a person has to decide, whatever its buttons say, and no permission prompt.
+iphone_left_over :: proc(nodes: []H_Node) -> (alert, button: int) {
+	DECIDES :: []string {
+		"trust", "password", "passcode", "apple account", "apple id", "icloud", "sign in", "pay", "purchase", "subscri", "delete", "erase",
+		"remove", "install", "update", "reset", "emergency", "sos", "verification", "share",
+	}
+	CLOSES :: []string{"cancel", "not now", "close", "later", "dismiss", "remind me later", "ignore"}
+	system := false
+	scan: for n, i in nodes {
+		if n.depth == 0 do system = n.id == IPHONE_SYSTEM
+		if !system || n.class != "Alert" do continue
+		text, buttons, labels := iphone_alert_parts(nodes, i)
+		if _, asks := iphone_prompt_answer(nil, n.desc, text); asks != "" do continue
+		said := strings.to_lower(strings.concatenate({n.desc, "\n", text, "\n", strings.join(labels, "\n", context.temp_allocator)}, context.temp_allocator), context.temp_allocator)
+		for w in DECIDES do if strings.contains(said, w) do continue scan
+		for want in CLOSES do for l, k in labels do if strings.to_lower(l, context.temp_allocator) == want do return i, buttons[k]
 	}
 	return -1, -1
 }

@@ -116,6 +116,36 @@ iphone_unverified_alert :: proc(t: ^testing.T) {
 	picks(t, screen("", "Unable to Verify App", "Cancel"), -1) // the app's own
 }
 
+// An alert left from before a flow is closed by the button that puts it off; one that decides something,
+// a prompt and the app's own are not touched.
+@(test)
+iphone_left_over_alert :: proc(t: ^testing.T) {
+	picks :: proc(t: ^testing.T, want: int, root, title, text: string, buttons: ..string, loc := #caller_location) {
+		n := make([dynamic]H_Node, context.temp_allocator)
+		for i in 0 ..< 3 + len(buttons) {
+			h: H_Node
+			switch i {
+			case 0: h.class, h.desc, h.id = "Application", " ", root
+			case 1: h.depth, h.class, h.desc = 1, "Alert", title
+			case 2: h.depth, h.class, h.desc = 2, "StaticText", text
+			case: h.depth, h.class, h.desc = 2, "Button", buttons[i - 3]
+			}
+			append(&n, h)
+		}
+		_, button := iphone_left_over(n[:])
+		testing.expect_value(t, button, want, loc)
+	}
+	IOS :: "com.apple.springboard"
+	picks(t, 4, IOS, "Turn On Location Services to Allow “Maps” to Determine Your Location", "", "Settings", "Cancel")
+	picks(t, 3, IOS, "FaceTime App Required", "", "Not Now", "Show in App Store")
+	picks(t, -1, IOS, "Low Battery", "10% battery remaining", "Low Power Mode")
+	picks(t, -1, IOS, "Untrusted Developer", "", "Cancel")
+	picks(t, -1, IOS, "Apple Account Verification", "Enter the password for jane@example.com", "Settings", "Not Now")
+	picks(t, -1, IOS, "iOS 27.3 is ready", "", "Install Now", "Later")
+	picks(t, -1, IOS, "Allow “App” to access your camera?", "", "Cancel", "Allow")
+	picks(t, -1, "", "Log out?", "", "Cancel", "Log out") // the app's own
+}
+
 @(test)
 iphone_refused_start :: proc(t: ^testing.T) {
 	testing.expect_value(t, iphone_refused(false, 0), Iphone_Refused.No)

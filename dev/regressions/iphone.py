@@ -21,7 +21,7 @@ class Phone:
 
     def __init__(self, scene):
         self.s, self.front, self.lock = scene, IOS, threading.Lock()
-        self.alerts = []
+        self.alerts = [scene["left"]] if scene.get("left") else []
 
     def log(self, **what):
         with open(os.environ["FAKE_LOG"], "a") as f:
@@ -163,6 +163,8 @@ def bridge():
 UNVERIFIED = ("Unable to Verify App", "An Internet connection is required to verify trust of the developer "
               "“Apple Development: Jane Doe (ABCDE12345)”. This app will not be available until verified.")
 CAMERA = ("Allow “App” to access your camera?", "For a picture from your photo library", ("Don’t Allow", "Allow"))
+LEFT = ("Turn On Location Services to Allow “Maps” to Determine Your Location", "", ("Settings", "Cancel"))
+ACCOUNT = ("Apple Account Verification", "Enter the password for “jane@example.com”.", ("Settings", "Not Now"))
 OWN = ("Could not save to your photo library", "", ("OK",))
 
 
@@ -204,6 +206,8 @@ def main():
         check(sr, "iOS's prompt is answered yes", {"prompt": CAMERA}, True, 1, ["Allow"]),
         check(sr, "iOS's prompt is answered no", {"prompt": CAMERA}, True, 1, ["Don’t Allow"], launch=deny),
         check(sr, "the app's own alert is left alone", {"own": OWN}, True, 1, []),
+        check(sr, "an alert from before the flow is closed", {"left": LEFT}, True, 1, ["Cancel"], ["Closed 1 alert of iOS's that was"]),
+        check(sr, "one about an account is not", {"left": ACCOUNT}, False, 1, [], never=["Closed 1 alert"]),
     ]
     if "--slow" in sys.argv:
         ok.append(check(sr, "never verified", {"refuse": 999, "alert": unverified}, False, None, None, ["Not run: ", "not a fault of the app"]))

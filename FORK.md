@@ -50,7 +50,8 @@ or macOS (`docs/iphone.md`). On a simulator and on Android nothing of it runs.
   its developer tunnel without root, installs and starts the agent, carries its port, and launches,
   stops and reinstalls apps. `clearState` sends the next copy of the app while a flow runs.
 - `host/iphone.odin`, `host/iphone_test.odin`: added. The computer's side: choosing a phone, starting
-  the bridge, `launchApp`, `clearState`, `openLink`, permission prompts, and what a phone cannot do.
+  the bridge, `launchApp`, `clearState`, `openLink`, permission prompts, alerts left from before a flow,
+  and what a phone cannot do.
 - `host/device.odin`, `host/runner.odin`, `host/system.odin`, `host/cli.odin`, `host/main.odin`: a
   branch to it where `simctl` was used. Taps, swipes and `scrollUntilVisible` are as careful there as
   on Android (above), and a scroll turns round at the list's end. An element larger than half the

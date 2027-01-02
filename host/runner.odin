@@ -137,6 +137,7 @@ Runner :: struct {
 	recording:            Recording, // startRecording's, until stopRecording or the end
 	location:             Location_Mock, // Android's mock location (setLocation, travel)
 	notifications:        string, // iOS: "allow" or "deny" answers the notification alert (system.odin)
+	starting:             bool, // Fork: no step of the flow has been run yet
 	prompts:              []Env_Pair, // Fork: a real iPhone: the permissions last set, for its prompts (iphone.odin)
 	settle_due:           bool, // a change's settle put off until a command needs the screen
 	launch_due:           string, // the app launched, its UI not waited for yet (exec)
@@ -242,8 +243,11 @@ run_flow :: proc(c: ^Conn, dev: ^Device, path: string, opts: Run_Options, alloc:
 	// A recording still running when the flow ends is stopped and kept.
 	defer if r.recording.active do _ = stop_recording(&r)
 
-	// The first read gives the display size (read_screen).
-	if !read_screen(&r) {
+	// The first read gives the display size (read_screen). (Fork: starting: iphone_left_over.)
+	r.starting = true
+	first := read_screen(&r)
+	r.starting = false
+	if !first {
 		if !opts.silent do fmt.eprintln("could not read the screen")
 		result.error = strings.clone("could not read the screen", alloc)
 		return
