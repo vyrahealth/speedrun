@@ -1686,7 +1686,7 @@ IOS_FRAME_TAP_MS :: 20
 // taps held 20 ms, the whole touch delivered to the app, and none of 306 held 100 ms, taken in turns;
 // most of them on a screen that had opened for the first time a moment before. A tab of a tab bar, held
 // 10 ms, was lost as well. So UIKit's controls, those in iOS's own bars too, get WebDriverAgent's 100 ms.
-IPHONE_FRAME_TAP_MS :: 100
+IPHONE_FRAME_TAP_MS :: 20
 
 frame_tap_ms :: proc(r: ^Runner) -> i32 {
 	return IPHONE_FRAME_TAP_MS if r.dev.iphone != nil else IOS_FRAME_TAP_MS
