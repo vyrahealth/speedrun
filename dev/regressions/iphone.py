@@ -60,9 +60,11 @@ class Phone:
                 for i in range(self.s["rows"]):
                     top = 100 + 60 * i - self.offset
                     yield 2, (20, top, 370, top + 60), "", f"Row {i}", f"row-{i}", "Other"
-            if self.s.get("bar"):
-                yield 1, (0, 750, 390, 844), "", "", "", "Other"
-                yield 2, (20, 760, 370, 830), "", "Next", "", "Button"
+            if self.s.get("bar"):  # its top
+                yield 1, (0, self.s["bar"], 390, 844), "", "", "", "Other"
+                yield 1, (20, self.s["bar"], 370, 844), "", "Next", "", "Button"
+            if self.s.get("ribbon"):  # says something, and lets touches through
+                yield 1, (0, 750, 390, 844), "", "Offline", "ribbon", "Other"
             if self.s.get("own"):
                 title, text, buttons = self.s["own"]
                 yield 1, (40, 300, 350, 560), "", title, "", "Alert"
@@ -70,6 +72,14 @@ class Phone:
                     yield 2, box, "", label, "", "Button"
         else:
             yield root(" ", IOS)
+
+    def hit(self, x, y):
+        """The node a touch reaches: what is drawn last there and takes touches."""
+        found = -1, (0, 0, 0, 0)
+        for k, (_, b, _, label, id, kind) in enumerate(self.nodes()):
+            if b[0] <= x < b[2] and b[1] <= y < b[3] and label.strip() and kind != "Application" and id != "ribbon":
+                found = k, b
+        return found
 
     def swipe(self, y1, y2):
         self.offset = max(0, min(self.offset + y1 - y2, 60 * self.s["rows"] - 744))
@@ -114,6 +124,9 @@ def helper(phone, c, take):
                 _, y1, _, y2, _, _ = ints(6)
                 phone.swipe(y1, y2)
                 body = struct.pack(">IIB", 0, 0, 3)
+            elif op == 24:  # HIT
+                k, box = phone.hit(*ints(2))
+                body = struct.pack(">5i", k, *box)
             elif op == 5:  # SETTLE
                 ints(3)
                 body = struct.pack(">BIIBIIIIII", 0, 0, 0, 0, 0, 1, 0, 0, 0, 0)
@@ -246,7 +259,9 @@ def main():
     ok += [
         check(sr, "at the list's end an element is taken where it is", {"rows": 12}, True, 1, [], then=center(20000), swipes=[0, 0]),
         check(sr, "not while the list is still loading", {"rows": 12, "later": 30}, True, 1, [], then=center(20000), swipes=[0, 368]),
-        check(sr, "not under a bar", {"rows": 12, "bar": True}, False, 1, [], ["No visible element found"], then=center(5000)),
+        check(sr, "not under a bar", {"rows": 12, "bar": 750}, False, 1, [], ["No visible element found"], then=center(5000)),
+        check(sr, "a part that shows above the bar is enough", {"rows": 12, "bar": 785}, True, 1, [], then=center(20000)),
+        check(sr, "what lets touches through is no bar", {"rows": 12, "ribbon": True}, True, 1, [], then=center(20000)),
     ]
     retry = "retry: {maxRetries: 1, commands: [{launchApp: {}}, {assertVisible: Hello}]}"
     ok += [
@@ -255,8 +270,8 @@ def main():
               again=["restart"]),
         check(sr, "the phone is restarted, and a retry goes on", {"blind": "reboot"}, True, 2, [], ["restarting the iPhone"], launch=retry, more=["--restart-phone"],
               again=["restart", "reboot"]),
-        check(sr, "and given up when that does not help", {"blind": "never"}, False, None, [], ["Not run: iOS lets no test tool", "did not help"],
-              launch=retry, more=["--restart-phone"]),
+        check(sr, "and given up when that does not help", {"blind": "never"}, False, 2, [], ["Not run: iOS lets no test tool", "did not help"],
+              launch=retry, more=["--restart-phone"], again=["restart", "reboot", "restart"]),
     ]
     if "--slow" in sys.argv:
         ok.append(check(sr, "never verified", {"refuse": 999, "alert": unverified}, False, None, None, ["Not run: ", "not a fault of the app"]))

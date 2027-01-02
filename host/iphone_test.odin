@@ -234,7 +234,7 @@ iphone_list_in_a_page :: proc(t: ^testing.T) {
 }
 
 // An element at the list's end is taken where it is after two drags that moved nothing, not while the
-// list still loads or glides, and not under a bar or the keyboard.
+// list still loads or glides. (That a tap has to reach it: dev/regressions/iphone.py.)
 @(test)
 iphone_not_centred :: proc(t: ^testing.T) {
 	after :: proc(drags: ..[2]bool) -> bool { // {same, empty}
@@ -247,17 +247,6 @@ iphone_not_centred :: proc(t: ^testing.T) {
 	testing.expect(t, !after({true, false}, {false, false}), "rows came, or it moved")
 	testing.expect(t, !after({true, false}, {false, false}, {true, false}), "one since it moved")
 	testing.expect(t, !after({true, true}, {true, true}), "no text yet")
-
-	node :: proc(depth: u16, parent: int, class: string, desc := "") -> H_Node {
-		n: H_Node
-		n.depth, n.parent, n.class, n.desc, n.bottom = depth, parent, class, desc, 50
-		return n
-	}
-	app := node(0, -1, "Application")
-	testing.expect(t, iphone_bar({app, node(1, 0, "Other"), node(2, 1, "Button", "Next")}, 1), "a bar with a button")
-	testing.expect(t, iphone_bar({app, node(1, 0, "TabBar")}, 1), "iOS's tab bar")
-	testing.expect(t, iphone_bar({app, node(1, 0, "Keyboard"), node(2, 1, "Other")}, 2), "the keyboard")
-	testing.expect(t, !iphone_bar({app, node(1, 0, "Other"), node(1, 0, "Button", "Next")}, 1), "a shade, and a button beside it")
 }
 
 // A group of rows nearly as high as its list is brought in whole; one that is higher is not tried.

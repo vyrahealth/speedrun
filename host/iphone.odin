@@ -833,16 +833,6 @@ iphone_unmoved :: proc(before: int, same, empty: bool) -> int {
 	return before + 1 if same && !empty else 0
 }
 
-// Whether what lies over an element takes a tap there: the keyboard, iOS's bars, and a bar of the app's
-// own, which has something to press in it. Not a shade that is drawn over a list's end.
-iphone_bar :: proc(nodes: []H_Node, cover: int) -> bool {
-	for p := cover; p >= 0; p = nodes[p].parent do if nodes[p].class == "Keyboard" do return true
-	for k := cover; k < len(nodes) && (k == cover || nodes[k].depth > nodes[cover].depth); k += 1 {
-		if keeps_drags(nodes[k].class) || pressable_row(nodes[k]) do return true
-	}
-	return false
-}
-
 // ---- bringing in an element nearly as high as its list ----------------------------------------------
 
 // bring_in's margin for an element h high: what its list leaves free around it, half on each side, and

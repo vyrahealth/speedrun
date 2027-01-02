@@ -2688,7 +2688,7 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 			cx, cy, ex, ey = expand_values(lines[0])
 		}
 		if r.dev.iphone != nil && !sideways { // Fork
-			cx, cy, placed = iphone_place_drag(r, dir, ey, attempt)
+			cx, cy, placed = iphone_place_drag(r, dir, ey, attempt + unmoved) // what the last one began on may have kept it
 			ex = cx
 		} else if !sideways && !placed do cy, placed, _ = drag_start(r, cx, cy, dir)
 		tx, ty := ex, ey // the drag: from the screen center (sideways: the line) towards the edge
@@ -2717,8 +2717,10 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 				// Something drawn over it (a sticky footer or header) would take a tap: drag
 				// it just clear.
 				cover := covered_by(r, el) if clears < MAX_COVER_CLEARS else -1
-				if cover < 0 && unmoved >= IPHONE_END { // Fork: at the list's end for good: not under a bar or the keyboard
-					if c := covered_by(r, el); c >= 0 && iphone_bar(r.h.nodes[:], c) do cover = c
+				if cover < 0 && unmoved >= IPHONE_END { // Fork: at the list's end for good: where a tap can reach it, if only a part
+					if c := tap_cover(r, el) or_return; c >= 0 {
+						if _, shows := part_shown(r, el, c); !shows do cover = c
+					}
 				}
 				if cover < 0 do return nil
 				tx, ty = clear_of(r, el, cover, cx, cy, ex, ey)
