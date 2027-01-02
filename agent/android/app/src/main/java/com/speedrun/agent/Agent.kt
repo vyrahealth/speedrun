@@ -1137,7 +1137,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
     private var swipeGapMs = 0L
     private var swipeMs = 0L
 
-    private fun drag(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Int, fling: Boolean, cancel: Boolean) {
+    private fun drag(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Int, fling: Boolean, cancel: Boolean, again: Boolean = false) {
         val duration = durationMs.coerceIn(0, 10_000)
         val list = if (cancel) Drag.under(listsAt(x1.toInt(), y1.toInt())) else null
         val before = list?.now() ?: 0
@@ -1246,6 +1246,11 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
         // a starved emulator (CI): a React Native list sometimes flung 100+ rows in one drag.
         val end = if (dragEnd == Drag.LIFT) MotionEvent.ACTION_UP else MotionEvent.ACTION_CANCEL
         injectMotion(touch(down, up, end, x2, y2))
+        if (dragEnd == Drag.CANCEL_AGAIN) {
+            // The list can move now, so this one is lifted, unless it emptied again: no third drag.
+            if (again) dragEnd = Drag.CANCEL_NO_LIST
+            else drag(x1, y1, x1, y1 + (swipeFirstMovePx + swipeSecondMovePx) * if (dy < 0) -2 else 2, 0, fling = false, cancel = true, again = true)
+        }
     }
 
     /** Fork: a view that scrolls up and down, as the last SCREEN saw it. */

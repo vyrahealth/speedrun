@@ -23,11 +23,13 @@ class DragTest {
         assertEquals(Drag.LIFT, dragUp(View(0, fresh = 1)))
     }
 
-    @Test fun `a list that fills during the drag never took it, so nothing is lifted`() {
-        for (ends in 1..3) {
+    @Test fun `a list that fills during the drag is not lifted for, and one then at its end gets a second drag`() {
+        for ((ends, how) in mapOf(1 to Drag.CANCEL_AGAIN, 2 to Drag.CANCEL_NO_LIST, 3 to Drag.CANCEL_NO_LIST)) {
             val list = View(0)
-            assertEquals(Drag.CANCEL_NO_LIST, dragUp(list) { list.fresh = ends })
+            assertEquals(how, dragUp(list) { list.fresh = ends })
         }
+        assertEquals(Drag.CANCEL_AGAIN, Drag.end(0, 2, up = false))
+        assertEquals(Drag.LIFT, dragUp(View(1))) // the second one
     }
 
     @Test fun `a list brought to its end is lifted, and one pulled at it`() {
