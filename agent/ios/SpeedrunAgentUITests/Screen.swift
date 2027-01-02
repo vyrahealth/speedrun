@@ -427,7 +427,9 @@ final class Screen {
         w.i32(l); w.i32(t); w.i32(rr); w.i32(b)
         let flagsAt = w.data.count
         w.u8(flags)
-        w.str(text); w.str(s.label); w.str(s.identifier); w.str(Self.typeName(s.elementType))
+        // Fork: iOS's own screen, with its alerts over the app, is told from the app's by its root's id.
+        let system = RealPhone.on && depth == 0 && s.elementType == .application && foregroundID.isEmpty
+        w.str(text); w.str(s.label); w.str(system ? "com.apple.springboard" : s.identifier); w.str(Self.typeName(s.elementType))
         w.str(s.placeholderValue ?? ""); w.str("")
         w.u16(0) // drawing order: unknown (iOS orders by place; its hit test says what is on top)
         count += 1

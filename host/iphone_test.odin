@@ -29,6 +29,20 @@ iphone_prompts :: proc(t: ^testing.T) {
 	check(t, {{"microphone", "allow"}}, "Allow “App” to access what is said using speech recognition?", "allow", "speech")
 	check(t, {{"camera", "allow"}, {"microphone", "deny"}}, "Allow “App” to use your location?", "", "location")
 	check(t, {}, "Allow “App” to use your location?", "", "location")
+	check(t, {{"location", "inuse"}, {"microphone", "allow"}}, "Allow “App” to access what is said using speech recognition?", "allow", "speech")
+	// iOS 17 to 26, then iOS 27.
+	check(t, all, "“App” Would Like to Access the Microphone", "allow", "microphone")
+	check(t, all, "Allow “App” to access your microphone?", "allow", "microphone")
+	check(t, all, "Allow “App” to access your camera?", "allow", "camera")
+	check(t, all, "“App” Would Like Full Access to Your Calendar", "allow", "calendar")
+	check(t, all, "Allow “App” to add events to your calendar?", "allow", "calendar")
+	check(t, all, "“App” Would Like Full Access to Your Reminders", "allow", "reminders")
+	check(t, all, "Allow “App” to find Bluetooth devices?", "allow", "bluetooth")
+	check(t, all, "Would you like to use “App” with Siri?", "allow", "siri")
+	// The second question about the location.
+	more :: "Allow “App” to also use your location even when you are not using the app?"
+	check(t, {{"location", "always"}}, more, "allow", "location")
+	check(t, {{"location", "inuse"}}, more, "deny", "location")
 	check(t, all, "Delete this meal?", "", "")
 	check(t, all, "Sign in to iCloud", "", "")
 }
@@ -42,7 +56,35 @@ iphone_buttons :: proc(t: ^testing.T) {
 	testing.expect_value(t, iphone_prompt_button(notify, "allow"), 1)
 	testing.expect_value(t, iphone_prompt_button(notify, "deny"), 0)
 	testing.expect_value(t, iphone_prompt_button({"Ask App Not to Track", "Allow"}, "deny"), 0)
+	always := []string{"Keep Only While Using", "Change to Always Allow"}
+	testing.expect_value(t, iphone_prompt_button(always, "allow"), 1)
+	testing.expect_value(t, iphone_prompt_button(always, "deny"), 0)
+	testing.expect_value(t, iphone_prompt_button({"Select Photos", "Allow All Photos", "Don’t Allow"}, "allow"), 1)
 	testing.expect_value(t, iphone_prompt_button({"Later"}, "allow"), -1)
+}
+
+// iOS's own alerts are answered, the app's are left to the flow: the same words in both.
+@(test)
+iphone_alerts :: proc(t: ^testing.T) {
+	node :: proc(depth: u16, class, desc: string, id := "") -> H_Node {
+		n: H_Node
+		n.depth, n.class, n.desc, n.id = depth, class, desc, id
+		return n
+	}
+	all := []Env_Pair{{"all", "allow"}}
+	app := []H_Node{node(0, "Application", "App"), node(1, "Alert", "Could not save to your photo library"), node(2, "Button", "OK")}
+	alert, button := iphone_alert(app, all)
+	testing.expect_value(t, [2]int{alert, button}, [2]int{-1, -1})
+	ios := []H_Node{
+		node(0, "Application", " ", "com.apple.springboard"), node(1, "Alert", "Allow “App” to access your camera?"),
+		node(2, "StaticText", "For a photo from your photo library"), node(2, "Button", "Don’t Allow"), node(2, "Button", "Allow"),
+	}
+	alert, button = iphone_alert(ios, all)
+	testing.expect_value(t, [2]int{alert, button}, [2]int{1, 4})
+	_, button = iphone_alert(ios, {{"all", "allow"}, {"camera", "deny"}})
+	testing.expect_value(t, button, 3)
+	_, button = iphone_alert({node(0, "Application", " ", "com.apple.springboard"), node(1, "Alert", "Unable to Verify App"), node(2, "Button", "Cancel")}, {})
+	testing.expect_value(t, button, 2)
 }
 
 @(test)

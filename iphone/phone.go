@@ -6,7 +6,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -39,18 +38,37 @@ type phone struct {
 
 	mu      sync.Mutex // one control command at a time
 	apps    *instruments.ProcessControl
-	pids    map[string]uint64 // of the apps launched here
 	staged  *stager
 	where   *instruments.LocationSimulationService
+	at      *place             // the last one set, for a tunnel opened again
 	stop    context.CancelFunc // ends the helper's test
 	stopped chan struct{}      // closed once it has ended
 }
 
+// onUSB finds the iPhone on its cable. One that is on the same Wi-Fi as well is listed twice.
+func onUSB(udid string) (ios.DeviceEntry, error) {
+	all, err := ios.ListDevices()
+	if err != nil {
+		return ios.DeviceEntry{}, fmt.Errorf("cannot ask for iPhones on USB (is usbmuxd running?): %w", err)
+	}
+	for _, d := range wired(all.DeviceList) {
+		if d.Properties.SerialNumber == udid {
+			return d, nil
+		}
+	}
+	return ios.DeviceEntry{}, fmt.Errorf("iPhone %s is not on USB", udid)
+}
+
+// wired leaves out the iPhones known only over Wi-Fi: a tunnel needs USB.
+func wired(all []ios.DeviceEntry) []ios.DeviceEntry {
+	return slices.DeleteFunc(slices.Clone(all), func(d ios.DeviceEntry) bool { return d.Properties.ConnectionType == "Network" })
+}
+
 // connect opens the phone's developer tunnel, in this process and without root.
 func connect(udid string, log io.Writer) (*phone, error) {
-	device, err := ios.GetDevice(udid)
+	device, err := onUSB(udid)
 	if err != nil {
-		return nil, fmt.Errorf("iPhone %s is not on USB: %w", udid, err)
+		return nil, err
 	}
 	version, err := ios.GetProductVersion(device)
 	if err != nil {
@@ -59,7 +77,7 @@ func connect(udid string, log io.Writer) (*phone, error) {
 	if version.Major() < 17 || (version.Major() == 17 && version.Minor() < 4) {
 		return nil, fmt.Errorf("iPhone %s has iOS %s: 17.4 or later is needed", udid, version)
 	}
-	p := &phone{udid: udid, log: log, pids: map[string]uint64{}}
+	p := &phone{udid: udid, log: log}
 	return p, p.open()
 }
 
@@ -67,9 +85,9 @@ func connect(udid string, log io.Writer) (*phone, error) {
 // that was off the cable for a moment has lost its tunnel too.
 func (p *phone) open() error {
 	p.shut()
-	device, err := ios.GetDevice(p.udid) // a phone plugged in again has another number on USB
+	device, err := onUSB(p.udid) // a phone plugged in again has another number on USB
 	if err != nil {
-		return fmt.Errorf("iPhone %s is not on USB: %w", p.udid, err)
+		return err
 	}
 	port, err := freePort()
 	if err != nil {
@@ -98,6 +116,9 @@ func (p *phone) open() error {
 	p.usb = device
 	if p.staged != nil {
 		p.staged.device = device
+	}
+	if p.at != nil { // shut took it back
+		return p.setLocation(*p.at)
 	}
 	return nil
 }
@@ -209,7 +230,7 @@ func (p *phone) processes() (*instruments.ProcessControl, error) {
 
 // launch starts the app, ending the one running first when asked. It returns once iOS has started
 // the process, as `simctl launch` does.
-func (p *phone) launch(bundle string, args []string, env map[string]string, kill bool) (uint64, error) {
+func (p *phone) launch(bundle string, args []string, env map[string]string, kill bool) error {
 	list := make([]any, len(args))
 	for i, a := range args {
 		list[i] = a
@@ -232,95 +253,92 @@ func (p *phone) launch(bundle string, args []string, env map[string]string, kill
 		}
 		var c *instruments.ProcessControl
 		if c, err = p.processes(); err != nil {
-			return 0, err
-		}
-		var pid uint64
-		if pid, err = c.StartProcess(bundle, vars, list, options); err == nil {
-			p.pids[bundle] = pid
-			return pid, nil
-		}
-	}
-	return 0, explain(err)
-}
-
-// terminate ends the app, if it runs.
-func (p *phone) terminate(bundle string) error {
-	pid, known := p.pids[bundle]
-	delete(p.pids, bundle)
-	if !known {
-		var err error
-		if pid, err = p.findPid(bundle); err != nil || pid == 0 {
 			return err
 		}
+		if _, err = c.StartProcess(bundle, vars, list, options); err == nil {
+			return nil
+		}
 	}
-	c, err := p.processes()
-	if err != nil {
-		return err
-	}
-	if err := c.KillProcess(pid); err != nil {
-		_ = c.Close()
-		p.apps = nil
-		return explain(err)
-	}
-	return p.waitGone(pid)
+	return explain(err)
 }
 
-// waitGone waits until the process is not there any more: iOS gave a link opened 10 ms after the
-// kill to the app that was going, and it was lost.
-func (p *phone) waitGone(pid uint64) error {
+// terminate ends the app, if it runs. Its process is looked for each time: one launched here can have
+// gone since, and a link or iOS itself can have started another.
+func (p *phone) terminate(bundle string) error {
+	app, err := installed(p.usb, bundle)
+	if err != nil || app == nil {
+		return err
+	}
 	info, err := instruments.NewDeviceInfoService(p.remote)
 	if err != nil {
 		return explain(err)
 	}
 	defer info.Close()
+	// iOS gave a link opened 10 ms after the kill to the app that was going, and it was lost: this
+	// returns once the process is not there any more.
+	var killed uint64
 	for end := time.Now().Add(goneTimeout); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		running, err := info.ProcessList()
 		if err != nil {
 			return err
 		}
-		if !slices.ContainsFunc(running, func(r instruments.ProcessInfo) bool { return r.Pid == pid }) {
+		pid := pidOf(running, app.Path(), app.CFBundleExecutable())
+		if pid == 0 {
 			return nil
 		}
+		if pid == killed {
+			continue
+		}
+		c, err := p.processes()
+		if err != nil {
+			return err
+		}
+		if err := c.KillProcess(pid); err != nil {
+			_ = c.Close()
+			p.apps = nil
+			return explain(err)
+		}
+		killed = pid
 	}
-	return fmt.Errorf("iOS did not end process %d within %v", pid, goneTimeout)
+	return fmt.Errorf("iOS did not end %s within %v", bundle, goneTimeout)
 }
 
 const goneTimeout = 5 * time.Second
 
-// findPid looks for an app this run did not launch. 0: it does not run.
-func (p *phone) findPid(bundle string) (uint64, error) {
-	app, err := installed(p.usb, bundle)
-	if err != nil || app == nil {
-		return 0, err
-	}
-	info, err := instruments.NewDeviceInfoService(p.remote)
-	if err != nil {
-		return 0, explain(err)
-	}
-	defer info.Close()
-	running, err := info.ProcessList()
-	if err != nil {
-		return 0, err
-	}
+// pidOf finds the app's own process, not one of its extensions. 0: it does not run.
+func pidOf(running []instruments.ProcessInfo, folder, executable string) uint64 {
+	want := strings.TrimPrefix(folder, "/private") + "/" + executable
 	for _, r := range running {
-		if r.RealAppName != "" && strings.HasPrefix(strings.TrimPrefix(r.RealAppName, "/private"), strings.TrimPrefix(app.Path(), "/private")+"/") &&
-			path.Base(r.RealAppName) == app.CFBundleExecutable() {
-			return r.Pid, nil
+		if strings.TrimPrefix(r.RealAppName, "/private") == want {
+			return r.Pid
 		}
 	}
-	return 0, nil
+	return 0
 }
 
-// setLocation makes the phone believe it is somewhere, until close.
-func (p *phone) setLocation(lat, lon float64) error {
-	if p.where == nil {
-		s, err := instruments.NewLocationSimulationService(p.remote)
-		if err != nil {
-			return explain(err)
+// place is where a flow said the phone is.
+type place struct{ lat, lon float64 }
+
+// setLocation makes the phone believe it is somewhere, until close. Once more on a connection of its
+// own should it fail: the one before can have been lost since.
+func (p *phone) setLocation(at place) error {
+	p.at = &at
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		if p.where == nil {
+			s, e := instruments.NewLocationSimulationService(p.remote)
+			if e != nil {
+				return explain(e)
+			}
+			p.where = s
 		}
-		p.where = s
+		if err = p.where.StartSimulateLocation(at.lat, at.lon); err == nil {
+			return nil
+		}
+		p.where.Close()
+		p.where = nil
 	}
-	return p.where.StartSimulateLocation(lat, lon)
+	return explain(err)
 }
 
 // close leaves the phone as it was: no helper running, no place made up, no copy of the app waiting.

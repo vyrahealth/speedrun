@@ -41,7 +41,7 @@ the two options. The helper is installed when the phone does not have this one, 
 |---|---|
 | `clearState` | The app is removed and installed again from `--app-file`, about 7 s |
 | `clearKeychain` | Not possible, and an app's keychain entries outlive its removal. The step is marked as not done, and the run says so at its end |
-| Permissions | Cannot be set from outside. Each prompt is answered when iOS shows it, as `permissions:` say. One they do not name is answered like the ones they do, when those agree. English only. One the app already has an answer for stays as it is until `clearState` |
+| Permissions | Cannot be set from outside. Each prompt is answered when iOS shows it, as `permissions:` say. One they do not name is answered like the ones they do, when those agree. English only, and only iOS's own: an alert of the app's is left to the flow. One the app already has an answer for stays as it is until `clearState` |
 | `openLink` | Opened by the app registered for it |
 | `setLocation`, `travel` | Work, and end with the run |
 | `setAirplaneMode`, `toggleAirplaneMode` | Not possible. Marked as not done |

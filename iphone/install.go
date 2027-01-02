@@ -434,6 +434,12 @@ func progress(m map[string]any) (done bool, err error) {
 }
 
 func plainInstall(device ios.DeviceEntry, file string) error {
+	// go-ios names a folder's files by what follows the folder's path, and only finds it there when
+	// it is written the plain way: not for ./My.app or My.app/.
+	file, err := filepath.Abs(file)
+	if err != nil {
+		return err
+	}
 	c, err := zipconduit.New(device)
 	if err != nil {
 		return fmt.Errorf("cannot reach the iPhone's install service: %w", err)

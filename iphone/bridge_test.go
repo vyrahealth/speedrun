@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/danielpaulus/go-ios/ios"
+	"github.com/danielpaulus/go-ios/ios/instruments"
 )
 
 const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
@@ -94,7 +97,7 @@ func TestRequests(t *testing.T) {
 	if err := writeReply(&b, reply{Error: "no"}); err != nil || int(binary.BigEndian.Uint32(b.Bytes())) != b.Len()-4 {
 		t.Fatal(err, b.Len())
 	}
-	if a := (&phone{pids: map[string]uint64{}}).do(request{Op: "fly"}); a.Error == "" {
+	if a := (&phone{}).do(request{Op: "fly"}); a.Error == "" {
 		t.Fatal("an unknown command passed")
 	}
 }
@@ -109,5 +112,28 @@ func TestOnlyRun(t *testing.T) {
 	}
 	if err := onlyRun("two"); err == nil || !strings.Contains(err.Error(), "another speedrun run") {
 		t.Fatalf("a second run on one phone: %v", err)
+	}
+}
+
+func TestWired(t *testing.T) {
+	device := func(id int, way string) ios.DeviceEntry {
+		return ios.DeviceEntry{DeviceID: id, Properties: ios.DeviceProperties{SerialNumber: "A", ConnectionType: way}}
+	}
+	if got := wired([]ios.DeviceEntry{device(1, "Network"), device(2, "USB")}); len(got) != 1 || got[0].DeviceID != 2 {
+		t.Fatalf("the phone on Wi-Fi was not left out: %v", got)
+	}
+}
+
+func TestPidOf(t *testing.T) {
+	running := []instruments.ProcessInfo{
+		{Pid: 1, RealAppName: "/usr/libexec/App"},
+		{Pid: 2, RealAppName: "/private/var/containers/Bundle/Application/X/App.app/PlugIns/Widget.appex/Widget"},
+		{Pid: 3, RealAppName: "/private/var/containers/Bundle/Application/X/App.app/App"},
+	}
+	if pid := pidOf(running, "/private/var/containers/Bundle/Application/X/App.app", "App"); pid != 3 {
+		t.Fatalf("pid %d, want 3", pid)
+	}
+	if pid := pidOf(running[:2], "/var/containers/Bundle/Application/X/App.app", "App"); pid != 0 {
+		t.Fatalf("pid %d, want none", pid)
 	}
 }

@@ -10,12 +10,14 @@
 #                            profiles already on this Mac are used and nothing is registered.
 # SPEEDRUN_IPHONE_OUT        the file to make (dist/speedrun-iphone-helper.zip)
 set -euo pipefail
+out=${SPEEDRUN_IPHONE_OUT:-}
+case "$out" in '' | /*) ;; *) out=$PWD/$out ;; esac # from the caller's folder
 cd "$(dirname "$0")"
 root=$(cd ../.. && pwd)
 
 team=${SPEEDRUN_IPHONE_TEAM:?set SPEEDRUN_IPHONE_TEAM to your Apple team id}
 bundle=${SPEEDRUN_IPHONE_BUNDLE_ID:?set SPEEDRUN_IPHONE_BUNDLE_ID to an app id of yours}
-out=${SPEEDRUN_IPHONE_OUT:-$root/dist/speedrun-iphone-helper.zip}
+out=${out:-$root/dist/speedrun-iphone-helper.zip}
 data=build/iphone
 
 read -r -a more <<< "${SPEEDRUN_IPHONE_XCODE_ARGS:-}"

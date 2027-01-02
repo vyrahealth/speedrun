@@ -156,7 +156,7 @@ func (p *phone) do(q request) (a reply) {
 	var err error
 	switch q.Op {
 	case "launch":
-		_, err = p.launch(q.Bundle, q.Args, q.Env, q.Kill)
+		err = p.launch(q.Bundle, q.Args, q.Env, q.Kill)
 	case "terminate":
 		err = p.terminate(q.Bundle)
 	case "ready": // the app a flow will clear: a copy goes ahead
@@ -164,7 +164,6 @@ func (p *phone) do(q request) (a reply) {
 	case "clear":
 		// The app is removed with everything it kept, then installed again. The keychain stays: iOS
 		// keeps an app's entries through both.
-		delete(p.pids, q.Bundle)
 		a.Staged, err = p.staged.install(q.App, func() error { return uninstall(p.usb, q.Bundle) })
 	case "app":
 		a.ID, a.Flutter, err = readApp(q.App)
@@ -172,7 +171,7 @@ func (p *phone) do(q request) (a reply) {
 		app, e := installed(p.usb, q.Bundle)
 		a.Found, err = app != nil, e
 	case "location":
-		err = p.setLocation(q.Lat, q.Lon)
+		err = p.setLocation(place{q.Lat, q.Lon})
 	case "helper":
 		a.Ended = p.helperEnded()
 	case "restart":

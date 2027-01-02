@@ -393,54 +393,61 @@ iphone_open_link :: proc(r: ^Runner, link: string) -> Err {
 // ---- permission prompts and system alerts ---------------------------------------------------------
 
 // A phone's permissions cannot be set from outside: each is answered when iOS asks, as launchApp's
-// `permissions:` say. What iOS asks, by words of its prompt, and the name flows use for it. English
-// only: in another language a prompt is left to the flow.
+// `permissions:` say. What iOS asks, by words of its prompt, and the name flows use for it: iOS 17 to
+// 26 write "Would Like to Access the Camera", iOS 27 "Allow ... to access your camera?". English only:
+// in another language a prompt is left to the flow.
 @(private = "file")
 IPHONE_PROMPTS :: [][2]string {
 	{"would like to send you notifications", "notifications"},
-	{"would like to access the camera", "camera"},
-	{"would like to access the microphone", "microphone"},
+	{"access the camera", "camera"}, {"access your camera", "camera"},
+	{"access the microphone", "microphone"}, {"access your microphone", "microphone"},
 	{"photo library", "photos"}, {"access your photos", "photos"}, {"add to your photos", "photos"},
-	{"use your location", "location"}, {"use your approximate location", "location"},
-	{"access your contacts", "contacts"}, {"access your calendar", "calendar"}, {"access your reminders", "reminders"},
-	{"would like to use bluetooth", "bluetooth"}, {"find devices on local networks", "localNetwork"},
+	{"use your location", "location"}, {"use your approximate location", "location"}, {"use your precise location", "location"},
+	{"your contacts", "contacts"}, {"your calendar", "calendar"}, {"your reminders", "reminders"},
+	{"use bluetooth", "bluetooth"}, {"find bluetooth devices", "bluetooth"}, {"find devices on local networks", "localNetwork"},
 	{"find and connect to devices on your local network", "localNetwork"},
 	{"motion & fitness", "motion"}, {"motion and fitness", "motion"}, {"speech recognition", "speech"},
-	{"to use face id", "faceid"}, {"track your activity across", "userTracking"}, {"use siri", "siri"},
-	{"access apple music", "medialibrary"}, {"control accessories", "homekit"}, {"access your home data", "homekit"},
+	{"to use face id", "faceid"}, {"track your activity across", "userTracking"}, {"use siri", "siri"}, {"with siri?", "siri"},
+	{"apple music", "medialibrary"}, {"control accessories", "homekit"}, {"access your home data", "homekit"},
 }
 
 // The answer for a prompt: "allow", "deny", or "" to leave it to the flow. asks: the permission, ""
-// when the text is no prompt of iOS's.
-iphone_prompt_answer :: proc(perms: []Env_Pair, text: string) -> (answer, asks: string) {
-	low := strings.to_lower(text, context.temp_allocator)
-	for p in IPHONE_PROMPTS do if strings.contains(low, p[0]) {
-		asks = p[1]
-		break
+// when the text is no prompt of iOS's. title: the prompt's own; more: the app's reason below it.
+iphone_prompt_answer :: proc(perms: []Env_Pair, title: string, more := "") -> (answer, asks: string) {
+	means :: proc(value: string) -> string {
+		switch value {
+		case "allow", "always", "inuse", "limited": return "allow"
+		case "deny", "never":                       return "deny"
+		}
+		return ""
+	}
+	find: for text in ([]string{title, more}) {
+		low := strings.to_lower(text, context.temp_allocator)
+		for p in IPHONE_PROMPTS do if strings.contains(low, p[0]) {
+			asks = p[1]
+			break find
+		}
 	}
 	if asks == "" do return "", ""
 	// One the flow does not name, and no `all`: as the ones it names, when they agree. A flow that
 	// allows the microphone meets iOS's question about speech as well.
 	agree := len(perms) > 0
-	for p in perms do agree &&= p.value == perms[0].value
+	for p in perms do agree &&= means(p.value) == means(perms[0].value)
 	if agree do answer = perms[0].value
 	for p in perms do if p.key == "all" do answer = p.value
 	for p in perms do if p.key == asks do answer = p.value
-	switch answer {
-	case "allow", "always", "inuse", "limited": answer = "allow"
-	case "deny", "never":                       answer = "deny"
-	case:                                       answer = ""
-	}
-	return
+	// Location's second question, from "while using" to "always": only a flow that allows that says yes.
+	if answer == "inuse" && asks == "location" && strings.contains(strings.to_lower(title, context.temp_allocator), "not using the app") do return "deny", asks
+	return means(answer), asks
 }
 
 // The button of a prompt that gives this answer: -1 when none does.
 iphone_prompt_button :: proc(labels: []string, answer: string) -> int {
 	refuses :: proc(l: string) -> bool {
-		return (strings.has_prefix(l, "don") && strings.contains(l, "allow")) || strings.has_prefix(l, "ask app not")
+		return (strings.has_prefix(l, "don") && strings.contains(l, "allow")) || strings.has_prefix(l, "ask app not") || l == "keep only while using"
 	}
 	// The widest yes first: a location asked "Once" is asked again at the next start.
-	YES :: []string{"allow while using app", "allow full access", "allow access to all photos", "allow", "ok", "continue", "share all contacts", "allow once"}
+	YES :: []string{"change to always allow", "allow while using app", "allow full access", "allow access to all photos", "allow all photos", "allow", "ok", "continue", "share all contacts", "allow once"}
 	if answer == "allow" {
 		for want in YES do for label, i in labels do if strings.to_lower(label, context.temp_allocator) == want do return i
 		for label, i in labels {
@@ -459,18 +466,33 @@ iphone_prompt_button :: proc(labels: []string, answer: string) -> int {
 // online again. Only with Cancel as its one button: that closes it and decides nothing.
 @(private = "file")
 IPHONE_NOTICES :: []string{"unable to verify app"}
+@(private = "file")
+IPHONE_SYSTEM :: "com.apple.springboard"
 
 // What the screen shows of iOS's own (an alert, over the app): answered or closed. tapped: read again.
 iphone_answer_alert :: proc(r: ^Runner) -> (tapped: bool, ok: bool) {
 	if len(r.h.roots) == 0 do return false, true
-	for &n, i in r.h.nodes {
-		if n.class != "Alert" do continue
+	alert, button := iphone_alert(r.h.nodes[:], r.prompts[:])
+	if button < 0 do return false, true
+	b := r.h.nodes[button]
+	note(r, "system alert %q: tapping %q", r.h.nodes[alert].desc, b.desc if b.desc != "" else b.text)
+	if _, tok := op_press(r.c, b.left + (b.right - b.left) / 2, b.top + (b.bottom - b.top) / 2, IOS_FRAME_TAP_MS); !tok do return false, false
+	return true, true
+}
+
+// The first of iOS's alerts that is answered or closed here, and the button that does it: -1 when
+// there is none. The app's own alerts are the flow's, whatever they say: iOS's are in its own screen,
+// whose root the helper names.
+iphone_alert :: proc(nodes: []H_Node, perms: []Env_Pair) -> (alert, button: int) {
+	system := false
+	for n, i in nodes {
+		if n.depth == 0 do system = n.id == IPHONE_SYSTEM
+		if !system || n.class != "Alert" do continue
 		text := strings.builder_make(context.temp_allocator)
-		strings.write_string(&text, n.desc)
 		buttons := make([dynamic]int, 0, 4, context.temp_allocator)
 		labels := make([dynamic]string, 0, 4, context.temp_allocator)
-		for k in i + 1 ..< len(r.h.nodes) {
-			c := r.h.nodes[k]
+		for k in i + 1 ..< len(nodes) {
+			c := nodes[k]
 			if c.depth <= n.depth do break
 			if c.class == "Button" {
 				append(&buttons, k)
@@ -480,8 +502,7 @@ iphone_answer_alert :: proc(r: ^Runner) -> (tapped: bool, ok: bool) {
 				strings.write_string(&text, c.desc if c.desc != "" else c.text)
 			}
 		}
-		said := strings.to_string(text)
-		answer, asks := iphone_prompt_answer(r.prompts[:], said)
+		answer, asks := iphone_prompt_answer(perms, n.desc, strings.to_string(text))
 		pick := -1
 		if asks != "" {
 			if answer == "" do continue // the flow's own steps answer it
@@ -491,13 +512,9 @@ iphone_answer_alert :: proc(r: ^Runner) -> (tapped: bool, ok: bool) {
 				if strings.has_prefix(strings.to_lower(n.desc, context.temp_allocator), notice) && len(labels) == 1 && strings.to_lower(labels[0], context.temp_allocator) == "cancel" do pick = 0
 			}
 		}
-		if pick < 0 do continue
-		b := r.h.nodes[buttons[pick]]
-		note(r, "system alert %q: tapping %q", n.desc, labels[pick])
-		if _, tok := op_press(r.c, b.left + (b.right - b.left) / 2, b.top + (b.bottom - b.top) / 2, IOS_FRAME_TAP_MS); !tok do return false, false
-		return true, true
+		if pick >= 0 do return i, buttons[pick]
 	}
-	return false, true
+	return -1, -1
 }
 
 // ---- hiding the keyboard ----------------------------------------------------------------------------

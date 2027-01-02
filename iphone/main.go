@@ -88,16 +88,13 @@ func answer(v any) {
 	fmt.Println(string(b))
 }
 
-// list prints the iPhones on USB. One known only over Wi-Fi is left out: a tunnel needs USB.
+// list prints the iPhones on USB.
 func list(w io.Writer) error {
 	devices, err := ios.ListDevices()
 	if err != nil {
 		return fmt.Errorf("cannot ask for iPhones on USB (is usbmuxd running?): %w", err)
 	}
-	for _, d := range devices.DeviceList {
-		if d.Properties.ConnectionType == "Network" {
-			continue
-		}
+	for _, d := range wired(devices.DeviceList) {
 		name, version, model := "iPhone", "", ""
 		if v, err := ios.GetValues(d); err == nil {
 			name, version, model = v.Value.DeviceName, v.Value.ProductVersion, v.Value.ProductType
@@ -118,9 +115,9 @@ func remove(udid, helper, bundle string) error {
 	if udid == "" {
 		return errors.New("name the iPhone with --udid")
 	}
-	device, err := ios.GetDevice(udid)
+	device, err := onUSB(udid)
 	if err != nil {
-		return fmt.Errorf("iPhone %s is not on USB: %w", udid, err)
+		return err
 	}
 	return uninstall(device, bundle)
 }

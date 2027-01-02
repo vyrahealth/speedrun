@@ -19,7 +19,7 @@ Test_Options :: struct {
 	inputs:                     [dynamic]string,
 	config:                     string,
 	env:                        [dynamic]Env_Pair,
-	env_file:                   string, // Fork: --env-file, for the shards
+	env_files:                  [dynamic]string, // Fork: --env-file, for the shards
 	env_file_n:                 int, // how many of env are its values: the first ones, so that -e wins
 	format:                     Report_Format,
 	output:                     string,
@@ -147,7 +147,7 @@ run_test_cli :: proc(args: []string, global_platform, global_device: string) -> 
 			append(&o.env, Env_Pair{k, v})
 		case "--env-file": // Fork
 			if !read_env_file(value, &file_env) do return 2
-			o.env_file = value
+			append(&o.env_files, value)
 		case "--iphone-helper": // Fork
 			iphone_helper = value
 		case "--app-file": // Fork
@@ -649,7 +649,7 @@ run_shards :: proc(o: ^Test_Options, plan: ^Plan, requested: int, debug_dir: str
 		if o.screen_size != "" do append(&args, "--screen-size", o.screen_size)
 		if animations != .Default do append(&args, "--animations", animations_name(animations))
 		// Fork: a file's values stay off the command line, the named ones after it (the last wins).
-		if o.env_file != "" do append(&args, "--env-file", o.env_file)
+		for f in o.env_files do append(&args, "--env-file", f)
 		for e in o.env[o.env_file_n:] do append(&args, "-e", fmt.aprintf("%s=%s", e.key, e.value))
 		if iphone_helper != "" do append(&args, "--iphone-helper", iphone_helper)
 		if iphone_app_file != "" do append(&args, "--app-file", iphone_app_file)
