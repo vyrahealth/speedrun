@@ -21,6 +21,7 @@ class Phone:
 
     def __init__(self, scene):
         self.s, self.front, self.lock = scene, IOS, threading.Lock()
+        self.offset = 0  # how far the list (rows) is scrolled
         self.alerts = [scene["left"]] if scene.get("left") else []
 
     def log(self, **what):
@@ -51,7 +52,15 @@ class Phone:
                 yield 2, box, "", label, "", "Button"
         elif self.front == "app":
             yield root("App", "")
-            yield 1, (40, 100, 350, 140), "", "Hello", "", "StaticText"
+            yield 1, (40, 60, 350, 90), "", "Hello", "", "StaticText"
+            if self.s.get("rows"):
+                yield 1, (0, 100, 390, 844), "", "", "", "ScrollView"
+                for i in range(self.s["rows"]):
+                    top = 100 + 60 * i - self.offset
+                    yield 2, (20, top, 370, top + 60), "", f"Row {i}", f"row-{i}", "Other"
+            if self.s.get("bar"):
+                yield 1, (0, 750, 390, 844), "", "", "", "Other"
+                yield 2, (20, 760, 370, 830), "", "Next", "", "Button"
             if self.s.get("own"):
                 title, text, buttons = self.s["own"]
                 yield 1, (40, 300, 350, 560), "", title, "", "Alert"
@@ -59,6 +68,11 @@ class Phone:
                     yield 2, box, "", label, "", "Button"
         else:
             yield root(" ", IOS)
+
+    def swipe(self, y1, y2):
+        self.offset = max(0, min(self.offset + y1 - y2, 60 * self.s["rows"] - 744))
+        self.log(swipe=self.offset)
+        self.s["rows"] = self.s.pop("later", self.s["rows"])  # the rest of a list that was still loading
 
     def press(self, x, y):
         inside = lambda b: b[0] <= x < b[2] and b[1] <= y < b[3]
@@ -93,6 +107,10 @@ def helper(phone, c, take):
             elif op in (3, 13):  # TAP, PRESS
                 x, y = ints(2 if op == 3 else 3)[:2]
                 phone.press(x, y)
+                body = struct.pack(">IIB", 0, 0, 3)
+            elif op == 7:  # SWIPE
+                _, y1, _, y2, _, _ = ints(6)
+                phone.swipe(y1, y2)
                 body = struct.pack(">IIB", 0, 0, 3)
             elif op == 5:  # SETTLE
                 ints(3)
@@ -168,12 +186,12 @@ ACCOUNT = ("Apple Account Verification", "Enter the password for “jane@example
 OWN = ("Could not save to your photo library", "", ("OK",))
 
 
-def check(speedrun, name, scene, passes, launches, pressed, says=(), never=(), launch="launchApp"):
+def check(speedrun, name, scene, passes, launches, pressed, says=(), never=(), launch="launchApp", then="assertVisible: Hello", swipes=None):
     with tempfile.TemporaryDirectory() as d:
         flow, log = os.path.join(d, "flow.yaml"), os.path.join(d, "log")
         open(log, "w").close()
         with open(flow, "w") as f:
-            f.write(f"appId: com.example.app\n---\n- {launch}\n- assertVisible: Hello\n")
+            f.write(f"appId: com.example.app\n---\n- {launch}\n- {then}\n")
         env = {**os.environ, "SPEEDRUN_IPHONE_BRIDGE": os.path.abspath(__file__), "FAKE_SCENE": json.dumps(scene), "FAKE_LOG": log,
                "SPEEDRUN_NO_UPDATE_CHECK": "1"}
         t = time.time()
@@ -184,6 +202,9 @@ def check(speedrun, name, scene, passes, launches, pressed, says=(), never=(), l
     if launches is None:  # as many as fit: each with its alert closed, and nothing else pressed
         launches, pressed = max(got[1], 10), ["Cancel"] * len(got[2])
     wrong = [f"got (passed, starts, presses) {got}"] if got != (passes, launches, pressed) else []
+    went = [e["swipe"] for e in seen if "swipe" in e]
+    if swipes is not None and went != swipes:
+        wrong.append(f"got the list scrolled to {went}")
     wrong += [f"does not say {s!r}" for s in says if not re.search(s, r.stdout)] + [f"says {s!r}" for s in never if re.search(s, r.stdout)]
     wrong += [f"asked for op {e['unknown_op']}, which the made-up phone does not know" for e in seen if "unknown_op" in e]
     print(f"[{'FAILED' if wrong else 'Passed'}] {name} ({time.time() - t:.0f}s)" + "".join("\n    " + w for w in wrong), flush=True)
@@ -209,6 +230,12 @@ def main():
         check(sr, "an alert from before the flow is closed", {"left": LEFT}, True, 1, ["Cancel"], ["Closed 1 alert of iOS's that was"]),
         check(sr, "one that stays is pressed three times", {"left": LEFT, "stuck": True}, False, 1, ["Cancel"] * 3, never=["Closed 1 alert"]),
         check(sr, "one about an account is not", {"left": ACCOUNT}, False, 1, [], never=["Closed 1 alert"]),
+    ]
+    center = lambda ms: f"scrollUntilVisible: {{element: {{id: row-11}}, centerElement: true, timeout: {ms}}}"
+    ok += [
+        check(sr, "at the list's end an element is taken where it is", {"rows": 12}, True, 1, [], then=center(20000), swipes=[0, 0]),
+        check(sr, "not while the list is still loading", {"rows": 12, "later": 30}, True, 1, [], then=center(20000), swipes=[0, 368]),
+        check(sr, "not under a bar", {"rows": 12, "bar": True}, False, 1, [], ["No visible element found"], then=center(5000)),
     ]
     if "--slow" in sys.argv:
         ok.append(check(sr, "never verified", {"refuse": 999, "alert": unverified}, False, None, None, ["Not run: ", "not a fault of the app"]))

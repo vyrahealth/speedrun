@@ -2509,6 +2509,7 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 	// accessibility still places on screen), and covers stop counting for this scroll.
 	clears := 0
 	attempt := 0 // Fork: a real iPhone: the drags that moved nothing before any had (iphone_place_drag)
+	unmoved := 0 // Fork: a real iPhone: the last drags, one after the other, that left the settled list where it was
 	// Fork: Android: the list could go on the way this scroll heads, and since when it is at that
 	// end (below); how the last drag ended (drag_over).
 	could_go: bool
@@ -2656,11 +2657,9 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 		}
 		el, found, ferr := try_find(r, d.sel, 0)
 		if ferr != nil do return ferr
-		// Fork: a real iPhone: whether the last drag left the list where it was (stuck, below).
-		unmoved := false
-		if r.dev.iphone != nil && swiped != {} {
-			sig, _ := watched(r, cx, cy, !sideways)
-			unmoved = sig == swiped_from
+		if r.dev.iphone != nil && swiped != {} { // Fork
+			sig, empty := watched(r, cx, cy, !sideways)
+			unmoved = iphone_unmoved(unmoved, sig == swiped_from, empty)
 		}
 		if !found && careful(r) && !sideways && swiped == {} && r.opened != {} {
 			look := OPEN_WAIT_MS - i64(time.duration_milliseconds(time.tick_since(r.opened)))
@@ -2687,9 +2686,9 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 		if found {
 			n := r.h.nodes[el]
 			vis := visible_share(n, r.w, r.h_px)
-			// Fork: Android and a real iPhone: the last drag pulled at the list's end and moved nothing:
-			// no closer to the center than this.
-			stuck := r.dev.platform == .Android && last_end == 1 && r.h.hash == swiped_from || unmoved
+			// Fork: Android: the last drag pulled at the list's end and moved nothing: no closer
+			// to the center than this. A real iPhone: the last two.
+			stuck := r.dev.platform == .Android && last_end == 1 && r.h.hash == swiped_from || unmoved >= IPHONE_END
 			if d.center && vis > 0.1 && retry_center <= 4 && !stuck {
 				if near_center(n, dir, r.w, r.h_px) do return nil
 				retry_center += 1
@@ -2709,6 +2708,9 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 				// Something drawn over it (a sticky footer or header) would take a tap: drag
 				// it just clear.
 				cover := covered_by(r, el) if clears < MAX_COVER_CLEARS else -1
+				if cover < 0 && unmoved >= IPHONE_END { // Fork: at the list's end for good: not under a bar or the keyboard
+					if c := covered_by(r, el); c >= 0 && iphone_bar(r.h.nodes[:], c) do cover = c
+				}
 				if cover < 0 do return nil
 				tx, ty = clear_of(r, el, cover, cx, cy, ex, ey)
 				clears += 1
