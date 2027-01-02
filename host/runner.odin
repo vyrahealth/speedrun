@@ -115,6 +115,9 @@ Runner :: struct {
 	view:                 View, // console output (console.odin)
 	reads, read_ms_total: f64,
 	read_ms_recent:       [8]f64, // the last reads' durations (slow_read)
+	reads_timed:          u64, // Fork: how many went in there: not those of a screen still coming up (launched_settle)
+	read_ms_launch:       [8]f64, // Fork: those, for as long as there are too few others (slow_read)
+	reads_launch:         u64,
 	settled_unread:       bool, // a settle ended and the screen was not read since
 	react_native:         bool, // a settle saw the app's JavaScript threads run
 	ios_app:              string, // iOS: the app launchApp started last
@@ -138,6 +141,8 @@ Runner :: struct {
 	notifications:        string, // iOS: "allow" or "deny" answers the notification alert (system.odin)
 	settle_due:           bool, // a change's settle put off until a command needs the screen
 	launch_due:           string, // the app launched, its UI not waited for yet (exec)
+	launched_settle:      bool, // Fork: settle_due is a launched app's (pay_due)
+	launch_seen:          time.Tick, // Fork: and when a check first found its element since (condition_met), {} if none has
 	long_press_ms:        i32, // how long longPressOn holds (long_press_ms proc), 0 until known
 	condition_ms:         i64, // how long a `when:` waits (condition_timeout proc), 0 until known
 	reconnects:           int, // the agent's connection lost and made again (run_list)
@@ -561,10 +566,22 @@ reconnect :: proc(r: ^Runner) -> bool {
 
 // ---- commands -------------------------------------------------------------------------
 
+// Fork: Android: how long after a launched app's first element was seen a link goes out, whether the
+// screen rests or not: that may have been a splash, just before the app takes links. Maestro sends it
+// at once. Waiting for a welcome page that never rests cost 2 s a link.
+LINK_AFTER_LAUNCH_MS :: 500
+
+// Fork: Android: until how long after a launch a check looks at least for its element on the first
+// screen. Before, the screen's rest came first, and a check with a short wait of its own looked after it.
+LAUNCH_LOOK_MS :: 3000
+
 // The waits put off (exec): the launched app's UI, then a settle.
-pay_due :: proc(r: ^Runner) -> Err {
+// Fork: `look` leaves the settle due: a check that something shows looks for it on the screen as it
+// comes up (exec), and the first command that touches the screen waits for it to rest.
+pay_due :: proc(r: ^Runner, look := false, link := false) -> Err {
 	if !r.settle_due && r.launch_due == "" do return nil
 	no_change := i32(SETTLE_NO_CHANGE_MS)
+	if r.launched_settle do no_change = 0
 	if app := r.launch_due; app != "" {
 		t := time.tick_now()
 		// Android: in slices, each followed by a read, which answers an error dialog hiding
@@ -585,9 +602,33 @@ pay_due :: proc(r: ^Runner) -> Err {
 		// Android: with the app's window up, a screen unchanged since the launch was the
 		// app's already (stopApp: false), with nothing to wait for.
 		if r.dev.platform != .IOS do no_change = 0
+		r.settle_due, r.launched_settle, r.launch_seen = true, no_change == 0, {}
 	}
-	r.settle_due = false
+	if look && r.launched_settle do return nil
+	// A link reaches the app whatever is moving on its screen, once that has been there for a moment.
+	if link && r.launched_settle && r.launch_seen != {} {
+		left := LINK_AFTER_LAUNCH_MS - int(time.duration_milliseconds(time.tick_since(r.launch_seen)))
+		r.settle_due, r.launched_settle = false, false
+		if left > 0 do time.sleep(time.Duration(left) * time.Millisecond)
+		return nil
+	}
+	r.settle_due, r.launched_settle = false, false
 	return settle(r, no_change_ms = no_change)
+}
+
+@(private = "file")
+is_link :: proc(r: ^Runner, c: ^Cmd) -> bool {
+	_, ok := c.data.(Open_Link)
+	return ok && r.dev.platform == .Android
+}
+
+// Fork: Android: a check that an element shows, and nothing else. It needs no screen at rest: a first
+// screen whose animation never ends (a welcome page) took 4 s to be called settled, the element in
+// sight since the start.
+@(private = "file")
+only_looks :: proc(r: ^Runner, c: ^Cmd) -> bool {
+	a, is_assert := c.data.(Assert)
+	return is_assert && r.dev.platform == .Android && a.cond.visible != nil && a.cond.not_visible == nil
 }
 
 // Executes one command. `mutating` = it may have changed the screen (the lookup timeout
@@ -605,7 +646,7 @@ exec :: proc(r: ^Runner, c: ^Cmd) -> (mutating: bool, err: Err) {
 		case Launch_App, App_Cmd, Tap, Assert, Input_Text, Erase_Text, Key_Press, Navigate,
 		     Scroll_Until, Swipe, Wait_Animation, Open_Link, Screenshot, Copy_Text, Paste_Text,
 		     Input_Random, Set_Orientation, Assert_Screenshot:
-			pay_due(r) or_return
+			pay_due(r, only_looks(r, c), is_link(r, c)) or_return
 		}
 	}
 	switch d in c.data {
@@ -2907,7 +2948,17 @@ condition_met :: proc(r: ^Runner, cond: Condition, optional: bool, timeout: i64,
 		if f, ok := strconv.parse_f64(v); ok && f == 0 do return false, nil
 	}
 	limit := timeout if timeout >= 0 else condition_timeout(r)
-	if cond.visible != nil {
+	if cond.visible != nil && r.settle_due && r.launched_settle {
+		// Fork: the first screen after a start, its settle still due (pay_due): in sight is enough.
+		_, found := try_find(r, cond.visible, max(adjusted(r, limit), min(floor, limit), adjusted(r, LAUNCH_LOOK_MS))) or_return
+		if !found && floor > 0 {
+			// An assertion about to fail: once more when the screen has come to rest, as before.
+			pay_due(r) or_return
+			_, found = try_find(r, cond.visible, 0) or_return
+		}
+		if !found do return false, nil
+		if r.launch_seen == {} do r.launch_seen = time.tick_now()
+	} else if cond.visible != nil {
 		i, found := try_find(r, cond.visible, 0) or_return
 		if found && r.h.unsettled && !untouched(r, i) {
 			settle(r, no_change_ms = 0) or_return // as find_element
@@ -2922,6 +2973,8 @@ condition_met :: proc(r: ^Runner, cond: Condition, optional: bool, timeout: i64,
 		}
 	}
 	if cond.not_visible != nil {
+		// Fork: not there yet is not gone: the first screen after a start comes to rest first.
+		if r.settle_due && r.launched_settle do pay_due(r) or_return
 		end := time.tick_now()._nsec + adjusted(r, limit) * 1_000_000
 		// Web: gone from a page that is quiet (nothing changed since its last settle, nothing
 		// under way: no request, timer or animation) stays gone; Maestro looks for it for 500 ms.
@@ -3983,7 +4036,13 @@ read_screen_once :: proc(r: ^Runner) -> bool {
 	if !any_kept do for &n in r.h.nodes do n.kept = true
 	for &n, k in r.h.nodes do if n.kept && n.parent >= 0 do append(&r.h.nodes[n.parent].children, k)
 	for root in r.h.roots do if r.h.nodes[root].kept do append(&r.h.order, ..subtree(r, root))
-	r.read_ms_recent[int(r.reads) % len(r.read_ms_recent)] = us(t) / 1000
+	if r.launched_settle {
+		r.read_ms_launch[int(r.reads_launch) % len(r.read_ms_launch)] = us(t) / 1000
+		r.reads_launch += 1
+	} else {
+		r.read_ms_recent[int(r.reads_timed) % len(r.read_ms_recent)] = us(t) / 1000
+		r.reads_timed += 1
+	}
 	r.reads += 1
 	r.read_ms_total += us(t) / 1000
 	if r.debug {
@@ -4036,18 +4095,21 @@ adopt_list_content :: proc(r: ^Runner) {
 
 // The last read took over SLOW_READ_MIN_MS and SLOW_READ_FACTOR times the median of the reads
 // before it (5 at least).
+// Fork: reads of a screen still coming up are slow themselves, and count only while there are too few others.
 SLOW_READ_MIN_MS :: 150
 SLOW_READ_FACTOR :: 4
 
 @(private = "file")
 slow_read :: proc(r: ^Runner) -> (slow: bool, ms, usual: f64) {
-	n := int(r.reads)
-	if n < 6 do return false, 0, 0
+	n := int(r.reads_timed)
+	if n < 1 || r.launched_settle do return false, 0, 0
 	k := len(r.read_ms_recent)
 	ms = r.read_ms_recent[(n - 1) % k]
 	before: [dynamic]f64
 	before.allocator = context.temp_allocator
 	for i in 2 ..= min(n, k) do append(&before, r.read_ms_recent[(n - i) % k])
+	if len(before) < 5 do for i in 1 ..= min(int(r.reads_launch), k) do append(&before, r.read_ms_launch[(int(r.reads_launch) - i) % k])
+	if len(before) < 5 do return false, 0, 0
 	slice.sort(before[:])
 	usual = before[len(before) / 2]
 	return ms > SLOW_READ_MIN_MS && ms > SLOW_READ_FACTOR * usual, ms, usual
