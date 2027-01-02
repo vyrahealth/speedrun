@@ -507,13 +507,12 @@ run_list :: proc(r: ^Runner, cmds: []Cmd, section := "", mutated: ^bool = nil) -
 		saved_rec, saved_node := r.log_rec, r.log_node
 		r.log_rec, r.log_node = seq, node
 		r.warning = ""
+		r.not_run = "" // Fork: iphone_sees
 		mutating, err := exec(r, &c)
 		// The agent's connection lost (it crashed, or closed it on an error, as a just-booted
 		// CI simulator has shown): connected again, the agent started again if it has to be,
 		// and the command run again. A sub-flow's or a repeat's own commands are.
-		if msg, failed := err.?; failed && msg == AGENT_LOST && r.not_run != "" { // Fork: iphone_sees
-			err, r.not_run = r.not_run, ""
-		} else if failed && msg == AGENT_LOST && r.reconnects < MAX_RECONNECTS {
+		if msg, failed := err.?; failed && msg == AGENT_LOST && r.reconnects < MAX_RECONNECTS && r.not_run == "" {
 			#partial switch _ in c.data {
 			case Run_Flow, Repeat, Retry:
 			case:
@@ -521,6 +520,8 @@ run_list :: proc(r: ^Runner, cmds: []Cmd, section := "", mutated: ^bool = nil) -
 				if reconnect(r) do mutating, err = exec(r, &c)
 			}
 		}
+		unreadable := false // Fork: the phone, not the step: an optional one fails the flow as well
+		if msg, failed := err.?; failed && msg == AGENT_LOST && r.not_run != "" do err, unreadable = r.not_run, true
 		rec := &r.records[seq]
 		// evalScript's description is its script as written (EvalScriptCommand keeps it).
 		if _, is_eval := c.data.(Eval_Script); !is_eval && strings.contains(rec.description, "${") {
@@ -538,7 +539,7 @@ run_list :: proc(r: ^Runner, cmds: []Cmd, section := "", mutated: ^bool = nil) -
 			rec.status = "COMPLETED"
 		case msg == SKIPPED:
 			rec.status = "SKIPPED"
-		case c.optional:
+		case c.optional && !unreadable:
 			rec.status, rec.error = "WARNED", msg
 		case:
 			rec.status, rec.error = "FAILED", msg
@@ -2081,6 +2082,24 @@ uncovered_point :: proc(r: ^Runner, sel: ^Selector, el: int, optional: bool) -> 
 	return idx, px, py, nil
 }
 
+// Fork: a real iPhone: whether a tap on element `el`, which `cover` lies over by the screen's listing,
+// would reach it: at its center, by the phone's own hit test, or on a part that shows beside the cover,
+// as uncovered_point taps it. No answer, or a container as large as half the screen, is no reach.
+@(private = "file")
+iphone_tap_reaches :: proc(r: ^Runner, el, cover: int) -> (bool, Err) {
+	n := r.h.nodes[el]
+	hit, frame, ok := op_hit(r.c, n.left + (n.right - n.left) / 2, n.top + (n.bottom - n.top) / 2)
+	if !ok do return false, AGENT_LOST
+	known := frame != {} || (hit >= 0 && hit < len(r.h.nodes))
+	if known && hit >= 0 && hit < len(r.h.nodes) {
+		h := r.h.nodes[hit]
+		known = 2 * i64(h.right - h.left) * i64(h.bottom - h.top) < i64(r.w) * i64(r.h_px)
+	}
+	if known && reaches(r, el, hit, frame) do return true, nil
+	p, shows := part_shown(r, el, cover)
+	return shows && cover_at(r, el, p[0] + (p[2] - p[0]) / 2, p[1] + (p[3] - p[1]) / 2) < 0, nil
+}
+
 // The largest part of element `el` that `cover` leaves showing (above, below, left or right
 // of it), if it is no sliver.
 @(private = "file")
@@ -2717,10 +2736,8 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 				// Something drawn over it (a sticky footer or header) would take a tap: drag
 				// it just clear.
 				cover := covered_by(r, el) if clears < MAX_COVER_CLEARS else -1
-				if cover < 0 && unmoved >= IPHONE_END { // Fork: at the list's end for good: where a tap can reach it, if only a part
-					if c := tap_cover(r, el) or_return; c >= 0 {
-						if _, shows := part_shown(r, el, c); !shows do cover = c
-					}
+				if cover < 0 && unmoved >= IPHONE_END { // Fork: at the list's end for good: only where a tap reaches it
+					if c := covered_by(r, el); c >= 0 && !(iphone_tap_reaches(r, el, c) or_return) do cover = c
 				}
 				if cover < 0 do return nil
 				tx, ty = clear_of(r, el, cover, cx, cy, ex, ey)
@@ -2897,6 +2914,7 @@ swipe_points :: proc(r: ^Runner, x1, y1, x2, y2, duration: i32, settle_ms: Maybe
 	if r.dev.iphone != nil && settled.status == .Timeout do return nil // Fork: it moves on: no rest to wait for
 	// Not for a swipe with a settle time of its own (waitToSettleTimeoutMs): it asked not to wait.
 	if _, own := settle_ms.?; !own do still_after_swipe(r)
+	if r.not_run != "" do return AGENT_LOST // Fork: iphone_sees
 	return nil
 }
 
@@ -3902,7 +3920,6 @@ read_screen :: proc(r: ^Runner) -> bool {
 	after_settle := r.settled_unread
 	r.settled_unread = false
 	if !read_screen_once(r) do return false
-	if r.dev.iphone != nil && !iphone_sees(r) do return false // Fork
 	// Android: an app whose UI thread is blocked (hanging, or a device starved of memory) does
 	// not answer the read's calls, and the agent stops at the first, 5 s on: that window is in
 	// the read in part. Read again until the app answers, up to STALLED_READ_MAX_MS, rather
@@ -3942,6 +3959,7 @@ read_screen :: proc(r: ^Runner) -> bool {
 			if settle(r) != nil do return false
 			if !read_screen_once(r) do return false
 		}
+		if !iphone_sees(r) do return false
 	}
 	// On iOS the notification alert is answered on hierarchy reads.
 	if r.dev.platform == .IOS && r.dev.iphone == nil && r.notifications != "" {

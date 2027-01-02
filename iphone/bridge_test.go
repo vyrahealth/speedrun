@@ -223,3 +223,13 @@ func TestWithReason(t *testing.T) {
 		t.Fatal("a locked phone is waited for")
 	}
 }
+
+func TestWithin(t *testing.T) {
+	asked := 0
+	if !within(time.Minute, 0, func() bool { asked++; return asked == 3 }) || asked != 3 {
+		t.Fatalf("asked %d times", asked)
+	}
+	if within(-time.Second, 0, func() bool { asked++; return false }) || asked != 4 {
+		t.Fatal("not once, or for ever")
+	}
+}

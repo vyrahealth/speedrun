@@ -60,8 +60,8 @@ deleting. An alert that comes up during a flow is that flow's, and fails it if t
 
 iOS can switch off the reading of an app's screen once the app was installed again, for every test tool.
 The app is in order, and each flow fails on its first step. Only a restart of the phone has been seen to
-help. Speedrun starts its helper again first. When that does not help, every flow left fails at once with
-an error that starts with "Not run:".
+help. Speedrun looks again for about half a minute. Then every flow left fails at once with an error that
+starts with "Not run:".
 
 Speedrun never restarts your iPhone on its own. Only with `--restart-phone` does it, in this one case: it
 takes about a minute, happens twice in a run at most, and the run goes on with the next flow. The phone

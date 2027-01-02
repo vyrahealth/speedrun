@@ -44,7 +44,6 @@ Iphone :: struct {
 	refused:  int, // starts of an app that iOS refused over that, however they ended
 	not_run:  int, // and those of them that it refused to the end
 	blind:    bool, // iOS lets nobody read an app's screen, and nothing tried helped (iphone_sees)
-	fresh:    int, // helpers started again over that
 	restarts: int, // and restarts of the phone
 	seen:     bool, // an app's screen was read since the last of those
 }
@@ -657,25 +656,31 @@ iphone_left_over :: proc(nodes: []H_Node) -> (alert, button: int) {
 IPHONE_BLIND :: "com.apple.springboard.blind"
 @(private = "file")
 IPHONE_BLIND_WHY :: "Not run: iOS lets no test tool read the app's screen, as can happen once an app was installed again. It is a fault of iOS's, not of the app"
-@(private = "file")
-IPHONE_FRESH :: 2 // helpers started again over it, in a run: cheap, and never seen to help yet
+IPHONE_LOOKS :: 2 // more looks before it is believed: the helper takes 8 s for each
 @(private = "file")
 IPHONE_RESTARTS :: 2 // of the phone, in a run
 
 // After a read: whether the app's screen can be read, once all that may be tried has been. false: this
-// step cannot be done (r.not_run says why). After a restart of the phone the next one can.
+// step cannot be done (r.not_run says why). After a restart of the phone the next one can. (A helper
+// that was started anew has not helped: it is the phone.)
 iphone_sees :: proc(r: ^Runner) -> bool {
-	is_blind :: proc(r: ^Runner) -> bool { return len(r.h.roots) > 0 && r.h.nodes[r.h.roots[0]].id == IPHONE_BLIND }
 	p := r.dev.iphone
-	if !is_blind(r) {
-		if len(r.h.roots) > 0 && r.h.nodes[r.h.roots[0]].id != IPHONE_SYSTEM do p.seen = true
-		return true
+	is_blind :: proc(r: ^Runner) -> bool { return len(r.h.roots) > 0 && r.h.nodes[r.h.roots[0]].id == IPHONE_BLIND }
+	for look := 0; is_blind(r); look += 1 {
+		if look == IPHONE_LOOKS {
+			iphone_give_up(r)
+			return false
+		}
+		note(r, "iOS lets nobody read the app's screen: looking again")
+		if !read_screen_once(r) do return false
 	}
-	if p.fresh < IPHONE_FRESH {
-		p.fresh += 1
-		note(r, "iOS lets nobody read the app's screen: starting the helper again")
-		if iphone_again(r, "restart") == "" && read_screen_once(r) && !is_blind(r) do return true
-	}
+	if len(r.h.roots) > 0 && r.h.nodes[r.h.roots[0]].id != IPHONE_SYSTEM do p.seen = true
+	return true
+}
+
+@(private = "file")
+iphone_give_up :: proc(r: ^Runner) {
+	p := r.dev.iphone
 	// Another restart only when an app's screen could be read since the last.
 	if iphone_may_restart && p.restarts < IPHONE_RESTARTS && (p.restarts == 0 || p.seen) {
 		p.restarts += 1
@@ -683,12 +688,11 @@ iphone_sees :: proc(r: ^Runner) -> bool {
 		fmt.println("iOS no longer lets the app's screen be read: restarting the iPhone")
 		if e := iphone_again(r, "reboot"); e == "" {
 			r.not_run = strings.clone(IPHONE_BLIND_WHY + ". The iPhone was restarted for the steps after this one.", r.alloc)
-			return false
+			return
 		} else do note(r, "%s", e)
 	}
 	p.blind = true
 	r.not_run = strings.clone(iphone_given_up(r.dev), r.alloc)
-	return false
 }
 
 // Why no flow can be run on this phone any more, "" when they can.
@@ -697,7 +701,7 @@ iphone_given_up :: proc(d: ^Device) -> string {
 	return IPHONE_BLIND_WHY + ". Restart the iPhone (--restart-phone lets speedrun do it)." if !iphone_may_restart else IPHONE_BLIND_WHY + ". Restarting the iPhone did not help."
 }
 
-// A helper that is new, or new on a phone that was restarted, and a connection to it.
+// The phone restarted, with its helper, and a connection to that.
 @(private = "file")
 iphone_again :: proc(r: ^Runner, op: string) -> (err: string) {
 	net.close(r.c.sock)

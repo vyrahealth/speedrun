@@ -129,8 +129,9 @@ func (p *phone) open() error {
 // How long a restart may take: the phone is gone from USB within seconds and back in about a minute, and
 // its developer services come a little later.
 const (
-	rebootGone = 30 * time.Second
+	rebootGone = time.Minute
 	rebootBack = 4 * time.Minute
+	testServer = "com.apple.dt.testmanagerd.remote" // comes with the developer disk image
 )
 
 // reboot restarts the phone and the helper on it.
@@ -140,19 +141,33 @@ func (p *phone) reboot() error {
 	if err := diagnostics.Reboot(p.usb); err != nil {
 		return fmt.Errorf("cannot restart iPhone %s: %w", p.udid, err)
 	}
-	for end := time.Now().Add(rebootGone); time.Now().Before(end); time.Sleep(500 * time.Millisecond) {
-		if _, err := onUSB(p.udid); err != nil {
-			break
-		}
+	there := func() bool { _, err := onUSB(p.udid); return err == nil }
+	if !within(rebootGone, 500*time.Millisecond, func() bool { return !there() }) {
+		return fmt.Errorf("iPhone %s was told to restart and did not", p.udid)
 	}
 	var err error
-	for end := time.Now().Add(rebootBack); time.Now().Before(end); time.Sleep(3 * time.Second) {
-		if err = p.open(); err == nil {
-			p.startHelper()
-			return nil
+	if !within(rebootBack, 3*time.Second, func() bool {
+		if err = p.open(); err == nil && p.remote.Rsd.GetPort(testServer) == 0 {
+			err = errors.New("its developer disk image is not mounted: open the iPhone once in Xcode, or run `ios image auto` from go-ios")
+		}
+		return err == nil
+	}) {
+		return fmt.Errorf("iPhone %s cannot be used after its restart: %w", p.udid, err)
+	}
+	p.startHelper()
+	return nil
+}
+
+// within asks until the answer is yes, for so long.
+func within(limit, pause time.Duration, yes func() bool) bool {
+	for end := time.Now().Add(limit); ; time.Sleep(pause) {
+		if yes() {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
 		}
 	}
-	return fmt.Errorf("iPhone %s did not come back after its restart: %w", p.udid, err)
 }
 
 // shut closes the tunnel and what goes through it.

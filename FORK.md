@@ -61,7 +61,7 @@ or macOS (`docs/iphone.md`). On a simulator and on Android nothing of it runs.
 - `host/cli.odin`: `--iphone-helper`, `--app-file`, `--restart-phone`, and `--env-file` for values that
   belong on no command line.
 - `host/iphone.odin`, `Screen.swift`, `iphone/phone.go`: a phone on which iOS lets no tool read an app's
-  screen is noticed, its helper and then, if allowed, the phone restarted, else the flows left not run.
+  screen is noticed, and the phone restarted if that was allowed, else the flows left are not run.
 - `agent/ios/SpeedrunAgentUITests/Iphone.swift`: added. After typing, the settle waits until the
   phone's keyboard, which iOS hides for keys from outside, is back; whether an element holds still;
   links; frames of views another process draws. After a swipe the settle does not ask XCTest whether

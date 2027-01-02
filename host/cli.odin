@@ -518,6 +518,7 @@ run_continuous :: proc(c: ^Conn, dev: ^Device, path: string, o: ^Test_Options, d
 	for {
 		if tty do fmt.print("\x1b[H\x1b[2J") // each run from the top
 		fmt.println("> Press [ENTER] to restart the Flow\n")
+		if dev.iphone != nil do dev.iphone.blind = false // Fork: the phone can have been restarted since
 		run_flow(c, dev, path, Run_Options{env = o.env[:], device_id = device_id, plain = o.plain}, context.allocator)
 		watched := watch_files(path)
 		before := make([]time.Time, len(watched))

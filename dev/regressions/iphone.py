@@ -42,7 +42,7 @@ class Phone:
 
     def nodes(self):
         root = lambda label, id: (0, (0, 0, 390, 844), "", label, id, "Application")
-        if self.s.get("blind") and self.front == "app":  # until what the scene names was done: restart, reboot, or never
+        if self.s.get("blind") and self.front == "app":  # for so many looks, until a reboot, or for ever (never)
             yield root(" ", IOS + ".blind")
         elif self.alerts:
             title, text, buttons = self.alerts[0]
@@ -112,6 +112,8 @@ def helper(phone, c, take):
         with phone.lock:
             if op == 10:  # SCREEN
                 nodes = list(phone.nodes())
+                if isinstance(phone.s.get("blind"), int) and phone.front == "app":
+                    phone.s["blind"] -= 1
                 body = struct.pack(">I", len(nodes))
                 for depth, box, value, label, id, kind in nodes:
                     body += struct.pack(">HiiiiB", depth, *box, 34) + b"".join(map(text, (value, label, id, kind, "", ""))) + b"\0\0"
@@ -153,7 +155,7 @@ def control(phone, c, take):
             if q["op"] in ("restart", "reboot"):
                 phone.log(again=q["op"])
                 if phone.s.get("blind") == q["op"]:
-                    phone.s["blind"] = None
+                    phone.s["blind"] = phone.s.pop("then", None)
                 if q["op"] == "reboot":
                     phone.front = IOS
         b = json.dumps(a).encode()
@@ -264,14 +266,15 @@ def main():
         check(sr, "what lets touches through is no bar", {"rows": 12, "ribbon": True}, True, 1, [], then=center(20000)),
     ]
     retry = "retry: {maxRetries: 1, commands: [{launchApp: {}}, {assertVisible: Hello}]}"
+    maybe = "assertVisible: {text: Hello, optional: true}"
+    unread = "Not run: iOS lets no test tool"
+    restart = ["--restart-phone"]
     ok += [
-        check(sr, "a screen that cannot be read: the helper is started again", {"blind": "restart"}, True, 1, [], again=["restart"]),
-        check(sr, "no restart of the phone unless it is allowed", {"blind": "reboot"}, False, 1, [], ["Not run: iOS lets no test tool", "--restart-phone"],
-              again=["restart"]),
-        check(sr, "the phone is restarted, and a retry goes on", {"blind": "reboot"}, True, 2, [], ["restarting the iPhone"], launch=retry, more=["--restart-phone"],
-              again=["restart", "reboot"]),
-        check(sr, "and given up when that does not help", {"blind": "never"}, False, 2, [], ["Not run: iOS lets no test tool", "did not help"],
-              launch=retry, more=["--restart-phone"], again=["restart", "reboot", "restart"]),
+        check(sr, "a screen that cannot be read for a moment", {"blind": 2}, True, 1, [], never=["Not run"], again=[]),
+        check(sr, "no restart of the phone unless it is allowed", {"blind": "reboot"}, False, 1, [], [unread, "--restart-phone"], again=[]),
+        check(sr, "no flow passes that nobody could look at", {"blind": "reboot"}, False, 1, [], [unread], then=maybe, again=[]),
+        check(sr, "the phone is restarted, and a retry goes on", {"blind": "reboot"}, True, 2, [], ["restarting the iPhone"], launch=retry, more=restart, again=["reboot"]),
+        check(sr, "and given up when that does not help", {"blind": "never"}, False, 2, [], [unread, "did not help"], launch=retry, more=restart, again=["reboot"]),
     ]
     if "--slow" in sys.argv:
         ok.append(check(sr, "never verified", {"refuse": 999, "alert": unverified}, False, None, None, ["Not run: ", "not a fault of the app"]))
