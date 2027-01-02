@@ -141,6 +141,26 @@ iphone_free_spot :: proc(t: ^testing.T) {
 	testing.expect(t, y < 92, "on the button")
 }
 
+// A list's drag begins on no control that would keep it, and elsewhere once one moved nothing.
+@(test)
+iphone_list_drag :: proc(t: ^testing.T) {
+	box :: proc(class, desc: string, l, top, r, b: i32) -> H_Node {
+		n: H_Node
+		n.class, n.desc, n.left, n.top, n.right, n.bottom = class, desc, l, top, r, b
+		return n
+	}
+	list := box("ScrollView", "", 0, 100, 400, 800)
+	segments, card := box("ElementType37", "Sex", 20, 560, 380, 610), box("Button", "A meal", 20, 560, 380, 610)
+	testing.expect_value(t, iphone_off_controls({list, segments}, 200, 590, 100, 800), 622)
+	testing.expect_value(t, iphone_off_controls({list, segments}, 200, 500, 100, 800), 500)
+	testing.expect_value(t, iphone_off_controls({list, card}, 200, 590, 100, 800), 590) // a list moves under a button
+	testing.expect_value(t, iphone_off_controls({list, box("ElementType39", "", 0, 0, 400, 900)}, 200, 590, 100, 800), 590)
+	x, y := iphone_other_start({list, card}, 400, 900, 590)
+	testing.expect_value(t, [2]i32{x, y}, [2]i32{200, 622})
+	x, y = iphone_other_start({list, box("Button", "All", 20, 100, 380, 800)}, 400, 900, 590)
+	testing.expect_value(t, [2]i32{x, y}, [2]i32{10, 590})
+}
+
 // A group of rows nearly as high as its list is brought in whole; one that is higher is not tried.
 @(test)
 iphone_tall_element :: proc(t: ^testing.T) {

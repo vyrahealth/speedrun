@@ -596,6 +596,64 @@ iphone_alert :: proc(nodes: []H_Node, perms: []Env_Pair) -> (alert, button: int)
 	return -1, -1
 }
 
+// ---- where a list's drag begins ---------------------------------------------------------------------
+
+// A control of UIKit's keeps a drag that begins on it: the list does not move, and a slider or a wheel
+// changes its value instead. Names as Screen.swift gives them, a number where it has none.
+@(private = "file")
+keeps_drags :: proc(class: string) -> bool {
+	switch class {
+	case "Switch", "Toggle": return true
+	case "ElementType33", "ElementType37", "ElementType38", "ElementType39": return true // slider, segmented control, picker, its wheel
+	case "ElementType51", "ElementType79": return true // date picker, stepper
+	}
+	return false
+}
+
+@(private = "file")
+DRAG_CLEAR :: 8 // a control takes touches a little outside its frame
+
+@(private = "file")
+over_any :: proc(nodes: []H_Node, x, y: i32, which: proc(n: H_Node) -> bool) -> bool {
+	for n in nodes do if n.right > n.left && n.bottom > n.top && which(n) {
+		if x >= n.left - DRAG_CLEAR && x < n.right + DRAG_CLEAR && y >= n.top - DRAG_CLEAR && y < n.bottom + DRAG_CLEAR do return true
+	}
+	return false
+}
+
+// The height nearest y, inside the list's middle four fifths, at which (x, it) is on no such control: y
+// when there is none.
+iphone_off_controls :: proc(nodes: []H_Node, x, y, top, bottom: i32) -> i32 {
+	control :: proc(n: H_Node) -> bool { return keeps_drags(n.class) }
+	edge := (bottom - top) / 10
+	for off: i32 = 0; off < bottom - top; off += DRAG_CLEAR {
+		for at in ([2]i32{y - off, y + off}) {
+			if off > 0 && (at < top + edge || at > bottom - edge) do continue
+			if !over_any(nodes, x, at, control) do return at
+		}
+	}
+	return y
+}
+
+// Another place for a drag that moved nothing: the height nearest y with nothing to press at it, at the
+// screen's center or else near its left edge (past iOS's own edge gestures). Lists leave a margin there,
+// and a view that keeps drags for itself seldom reaches into it.
+iphone_other_start :: proc(nodes: []H_Node, w, h, y: i32) -> (i32, i32) {
+	pressable :: proc(n: H_Node) -> bool {
+		switch n.class {
+		case "StaticText", "Image", "Window", "Application", "ScrollView", "Table", "CollectionView", "ActivityIndicator", "StatusBar": return false
+		case "Other", "Group": return n.desc != "" && n.bottom - n.top < 300
+		}
+		return true
+	}
+	for x in ([2]i32{w / 2, 10}) {
+		for off: i32 = 0; off < h / 6; off += DRAG_CLEAR {
+			for at in ([2]i32{y - off, y + off}) do if !over_any(nodes, x, at, pressable) do return x, at
+		}
+	}
+	return 10, y
+}
+
 // ---- bringing in an element nearly as high as its list ----------------------------------------------
 
 // bring_in's margin for an element h high: what its list leaves free around it, half on each side, and

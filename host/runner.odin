@@ -2586,6 +2586,12 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 				// and nothing scrolled (issue #25).
 				if still && !sideways do cy, placed = r.h_px / 2, false
 				if !sideways && !placed do cy, placed = drag_start(r, cx, cy, dir)
+				// Fork: a real iPhone: nothing has moved in this scroll yet: what the drags began on may keep
+				// them for itself, so the next one begins elsewhere.
+				if r.dev.iphone != nil && still && !sideways && !could_go {
+					cx, cy = iphone_other_start(r.h.nodes[:], r.w, r.h_px, cy)
+					ex = cx
+				}
 				// Fork: Android, up and down: this scroll took the list to the end it heads to,
 				// and the element is nowhere: wait there END_WAIT_MS for more to load, then go
 				// back over the list the other way, and so on until the timeout. A card that came
@@ -2755,6 +2761,7 @@ drag_start :: proc(r: ^Runner, x, y: i32, dir: Swipe_Dir) -> (start: i32, placed
 	}
 	start = top + (bottom - top) * 7 / 10 if dir == .Up else top + (bottom - top) * 3 / 10
 	if !near && ((dir == .Up && start <= y) || (dir == .Down && start >= y)) do start = y
+	if r.dev.iphone != nil do start = iphone_off_controls(r.h.nodes[:], x, start, top, bottom) // Fork
 	return start, true
 }
 
