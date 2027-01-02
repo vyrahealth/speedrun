@@ -151,12 +151,12 @@ internal object AgentLog {
  *  29 ENDS   i32 x, i32 y                    -> u8 ends
  *        (Fork) where the list or page that scrolls up and down at x, y in the last SCREEN's
  *        active window can still go: 1 back (up), 2 forward (down), 3 both; 0 = nowhere, or none.
- *  28 STEADY i32 index, i32 gap_ms, i32 timeout_ms, i32 keyboard_ms -> u8 status, u32 waited_us
+ *  28 STEADY i32 index, i32 gap_ms, i32 timeout_ms, i32 keyboard_ms, i32 bottom -> u8 status, u32 waited_us
  *        (Fork) whether node `index` of the last SCREEN holds still: its place on the screen, asked
  *        of the app itself (not of the node cache), the same twice, gap_ms apart. status: 0 =
  *        still, and where that read had it; 1 = it moved, and has come to rest; 2 = not known (no
  *        such node, or gone); 3 = still moving at the timeout; 4 = the keyboard came or went less
- *        than KEYBOARD_REST_MS ago, and that was waited for; with none up, it is first given
+ *        than KEYBOARD_REST_MS ago, or was sliding, and that was waited for; with none up, it is first given
  *        keyboard_ms to come (a field just tapped). After 1 to 4 the next read starts
  *        from an empty node cache: what moved without an event is in it where it was.
  *  12 MARK                                   -> (empty)
@@ -482,7 +482,7 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
             Op.LABEL -> writeStr(AppLabel.of(readStr(input)) ?: "")
             Op.PERMS -> writePermissions(readStr(input))
             Op.FOCUS -> writeFocus()
-            Op.STEADY -> writeSteady(input.readInt(), input.readInt(), input.readInt(), input.readInt())
+            Op.STEADY -> writeSteady(input.readInt(), input.readInt(), input.readInt(), input.readInt(), input.readInt())
             Op.ENDS -> writeEnds(input.readInt(), input.readInt())
             Op.LAUNCHED -> body.writeByte(if (launched(readStr(input), input.readInt())) 1 else 0)
             else -> throw IOException("unknown op $op")
@@ -522,13 +522,38 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
         keyboardChangedAt = SystemClock.elapsedRealtimeNanos()
     }
 
+    private val keyboardSlide = KeyboardSlide() // Fork
+
+    /**
+     * Fork: waits for a keyboard on its way in or out to arrive or to be gone: whether there was one.
+     * [bottom] is the screen's, 0 when the host does not know it.
+     */
+    private fun keyboardSlid(bottom: Int, gap: Long, end: Long): Boolean {
+        keyboardSlide.start()
+        if (!keyboardSlide.moves(keyboardOver(bottom))) return false
+        do Thread.sleep(gap) while (SystemClock.elapsedRealtimeNanos() < end && keyboardSlide.moves(keyboardOver(bottom)))
+        return true
+    }
+
+    /** Fork: how far the keyboard's window hangs over the bottom of the screen now, 0 if there is none. */
+    private fun keyboardOver(bottom: Int): Int {
+        if (bottom <= 0) return 0
+        val windows = try { ua.windows } catch (e: Exception) { return 0 }
+        val root = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }?.root ?: return 0
+        if (!root.refresh()) return 0 // refresh() goes past the node cache
+        val r = Rect()
+        root.getBoundsInScreen(r)
+        return maxOf(0, r.bottom - bottom)
+    }
+
     /**
      * Fork: see STEADY in the protocol. The keyboard: while it slides, the system moves the window
      * it pushes up before the app knows, so the app's own answer is no help. A time dialog's
      * second field, tapped as the keyboard came for the first, was a touch outside the dialog,
-     * which closed it.
+     * which closed it. One sliding out is waited for too: its window is there until it is gone, and
+     * a sheet's "Back" was tapped where it had been while the keyboard was up.
      */
-    private fun writeSteady(index: Int, gapMs: Int, timeoutMs: Int, keyboardMs: Int) {
+    private fun writeSteady(index: Int, gapMs: Int, timeoutMs: Int, keyboardMs: Int, bottom: Int) {
         val start = SystemClock.elapsedRealtimeNanos()
         // A phone can take half a second from the tap on a field to its keyboard's window.
         val come = start + keyboardMs.coerceIn(0, 2000) * 1_000_000L
@@ -543,6 +568,8 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
         val keyboard = KEYBOARD_REST_MS - (SystemClock.elapsedRealtimeNanos() - keyboardChangedAt) / 1_000_000L
         if (n != null && keyboardChangedAt != 0L && keyboard > 0 && n.windowId != keyboardWindow) {
             Thread.sleep(keyboard)
+            status = 4
+        } else if (n != null && n.windowId != keyboardWindow && keyboardSlid(bottom, gap, end)) {
             status = 4
         } else if (n != null) {
             val was = Rect()
@@ -567,6 +594,8 @@ class Agent(private val ua: UiAutomation, private val injector: Injector) {
                 Thread.sleep(gap)
             }
         }
+        // Still, as far as the app knows: has the keyboard begun to slide meanwhile?
+        if (status == 0 && n != null && n.windowId != keyboardWindow && keyboardSlid(bottom, gap, end)) status = 4
         if (status != 0) staleNodes = true
         body.writeByte(status)
         body.writeInt(((SystemClock.elapsedRealtimeNanos() - start) / 1000).toInt())

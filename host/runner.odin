@@ -1599,22 +1599,25 @@ same_spot_wait :: proc(r: ^Runner, x, y: i32) -> (waited: bool) {
 STEADY_GAP_MS :: 50
 STEADY_MAX_MS :: 1000
 STEADY_ROUNDS :: 3
+KEYBOARD_ROUNDS_MS :: 3000 // how long waits for the keyboard leave those rounds alone: it comes, slides and goes
 KEYBOARD_COME_REST_MS :: 800
 
 @(private = "file")
 at_rest :: proc(r: ^Runner, sel: ^Selector, el: int, optional: bool) -> (idx: int, err: Err) {
 	idx = el
 	if !careful(r) do return
-	for _ in 0 ..< STEADY_ROUNDS {
+	began := time.tick_now()
+	for rounds := 0; rounds < STEADY_ROUNDS; {
 		// A field was just tapped: its keyboard is given until KEYBOARD_COME_REST_MS after that.
 		keyboard: i32
 		if r.field_tapped != {} {
 			keyboard = max(i32(KEYBOARD_COME_REST_MS - time.duration_milliseconds(time.tick_since(r.field_tapped))), 0)
 			r.field_tapped = {}
 		}
-		status, waited_us, ok := op_steady(r.c, i32(idx), STEADY_GAP_MS, STEADY_MAX_MS, keyboard)
+		status, waited_us, ok := op_steady(r.c, i32(idx), STEADY_GAP_MS, STEADY_MAX_MS, keyboard, r.h_px)
 		if !ok do return idx, AGENT_LOST
 		if status == .Still do return
+		if status != .Keyboard || time.tick_since(began) > KEYBOARD_ROUNDS_MS * time.Millisecond do rounds += 1
 		n := r.h.nodes[idx]
 		note(r, "%s %d,%d-%d,%d %v since the read: waited %.0f ms, reading again", n.class, n.left, n.top, n.right, n.bottom, status, f64(waited_us) / 1000)
 		if !read_screen(r) do return idx, AGENT_LOST

@@ -97,6 +97,7 @@ final class Ops {
         case 28: // STEADY (Fork)
             let index = try conn.readI32(), gap = try conn.readI32(), timeout = try conn.readI32()
             _ = try conn.readI32() // keyboard_ms: Android's
+            _ = try conn.readI32() // bottom: Android's
             let t = DispatchTime.now().uptimeNanoseconds
             out.u8(onMain { screen.steady(index: Int(index), gapMs: Int(gap), timeoutMs: Int(timeout)) })
             out.u32(micros(since: t))

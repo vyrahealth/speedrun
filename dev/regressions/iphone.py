@@ -126,6 +126,12 @@ def helper(phone, c, take):
                 _, y1, _, y2, _, _ = ints(6)
                 phone.swipe(y1, y2)
                 body = struct.pack(">IIB", 0, 0, 3)
+            elif op == 28:  # STEADY
+                ints(5)
+                moved = phone.s.get("moved", 0)
+                phone.s["moved"] = max(moved - 1, 0)
+                phone.log(steady=int(moved > 0))
+                body = struct.pack(">BI", int(moved > 0), 0)
             elif op == 24:  # HIT
                 k, box = phone.hit(*ints(2))
                 body = struct.pack(">5i", k, *box)
@@ -270,6 +276,8 @@ def main():
     unread = "Not run: iOS lets no test tool"
     restart = ["--restart-phone"]
     ok += [
+        check(sr, "a tap asks whether its element holds still", {"rows": 12}, True, 1, [None], then="tapOn: {text: Row 2, retryTapIfNoChange: false}"),
+        check(sr, "and looks again when it has moved", {"rows": 12, "moved": 2}, True, 1, [None], then="tapOn: {text: Row 2, retryTapIfNoChange: false}"),
         check(sr, "a screen that cannot be read for a moment", {"blind": 2}, True, 1, [], never=["Not run"], again=[]),
         check(sr, "no restart of the phone unless it is allowed", {"blind": "reboot"}, False, 1, [], [unread, "--restart-phone"], again=[]),
         check(sr, "no flow passes that nobody could look at", {"blind": "reboot"}, False, 1, [], [unread], then=maybe, again=[]),
