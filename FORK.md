@@ -37,6 +37,8 @@ Changed files carry a `Fork:` comment where they differ.
   A list that had nothing to scroll when the screen was read is asked again: a chat filled meanwhile. The rule is
   in `Drag.kt`, tested without a phone (`./gradlew testDebugUnitTest` in `agent/android`).
 - `host/runner.odin`: on Android a card drawn under an element no longer counts as covering it.
+- `Anchors.kt`: on Android a small thing that sways by a pixel or two no longer keeps a screen from counting as at
+  rest. Taps on a page with one waited up to 10 s.
 
 ## Known limit
 
