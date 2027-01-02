@@ -1134,6 +1134,20 @@ run_sub :: proc(r: ^Runner, s: Sub_Flow) -> (mutating: bool, err: Err) {
 	return mutating, nil
 }
 
+// Fork: how long a tap waits for a keyboard on its way in or out (one takes ~0.3 s).
+KEYBOARD_SLIDE_WAIT_MS :: 1000
+
+// Fork: Android: how far the keyboard's window, as last read, hangs over the bottom of the screen:
+// it slides in from there and out to there, and lies inside when it rests (0).
+@(private = "file")
+keyboard_slides :: proc(r: ^Runner) -> i32 {
+	for root, i in r.h.roots {
+		end := r.h.roots[i + 1] if i + 1 < len(r.h.roots) else len(r.h.nodes)
+		if over := r.h.nodes[root].bottom - r.h_px; over > 0 && keyboard_window(r, root, end) do return over
+	}
+	return 0
+}
+
 @(private = "file")
 tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 	x, y: i32
@@ -1205,6 +1219,22 @@ tap :: proc(r: ^Runner, c: ^Cmd, d: Tap) -> Err {
 				if el < 0 || screen_over(r, el) < 0 do break
 			}
 			note(r, "under another screen: waited %.0f ms", us(t) / 1000)
+			settle(r, no_change_ms = 0) or_return
+			el = find_element(r, d.sel, c.optional, -1) or_return
+		}
+		// Fork: Android: the keyboard on its way in or out, and a sheet's buttons move with it: a tap
+		// went where "Back" had been while the keyboard was up. Wait for it to arrive or to be gone
+		// (up to KEYBOARD_SLIDE_WAIT_MS), settle, and find the element where it rests.
+		if over := keyboard_slides(r) if r.dev.platform == .Android else 0; over > 0 {
+			t := time.tick_now()
+			for time.tick_since(t) < KEYBOARD_SLIDE_WAIT_MS * time.Millisecond {
+				time.sleep(50 * time.Millisecond)
+				if !read_screen(r) do return AGENT_LOST
+				now := keyboard_slides(r)
+				if now == 0 || now == over do break // gone or up, or a keyboard that rests there
+				over = now
+			}
+			note(r, "the keyboard was on its way: waited %.0f ms", us(t) / 1000)
 			settle(r, no_change_ms = 0) or_return
 			el = find_element(r, d.sel, c.optional, -1) or_return
 		}
