@@ -631,16 +631,15 @@ pressable_row :: proc(n: H_Node) -> bool {
 }
 
 // The height nearest y at which a drag can begin at x: inside the list's middle four fifths, where no
-// node is of that kind, at least `apart` from y, and with most of the way to `to` left, in the same
+// node is of that kind, at least `apart` from y, and `long` or more from `to`, where it ends, in the same
 // direction. -1: none.
 @(private = "file")
-drag_height :: proc(nodes: []H_Node, list: [4]i32, x, y, to, apart: i32, kind: proc(n: H_Node) -> bool) -> i32 {
-	LONG :: 100 // a drag as long as this is worth making
+drag_height :: proc(nodes: []H_Node, list: [4]i32, x, y, to, apart, long: i32, kind: proc(n: H_Node) -> bool) -> i32 {
 	edge := (list[3] - list[1]) / 10
 	for off := apart; off < list[3] - list[1]; off += DRAG_CLEAR {
 		for at in ([2]i32{y - off, y + off}) {
 			if at != y && (at < list[1] + edge || at > list[3] - edge) do continue
-			if (at > to) != (y > to) || abs(at - to) < min(abs(y - to), LONG) do continue
+			if (at > to) != (y > to) || abs(at - to) < min(abs(y - to), long) do continue
 			if !over_any(nodes, x, at, kind) do return at
 		}
 	}
@@ -650,30 +649,48 @@ drag_height :: proc(nodes: []H_Node, list: [4]i32, x, y, to, apart: i32, kind: p
 // Where an up or down drag to the height `to` begins, when y is the usual height. On no control that
 // would keep it. attempt: how many drags have moved nothing before any did: what they began on may be a
 // view that keeps them and does not say so. So the second begins at another height, on nothing to
-// press, and the third at the list's left edge: lists leave a margin there. Then from the start again.
+// press, and the third at the list's left edge: lists leave a margin there.
 iphone_drag_begins :: proc(nodes: []H_Node, list: [4]i32, x, y, to: i32, attempt: int) -> (i32, i32) {
 	OTHER :: 48
 	EDGE :: 10 // past iOS's own edge gestures
 	control :: proc(n: H_Node) -> bool { return keeps_drags(n.class) }
-	first := drag_height(nodes, list, x, y, to, 0, control)
-	if first < 0 do first = y
-	switch attempt % 3 {
-	case 1:
-		if at := drag_height(nodes, list, x, first, to, OTHER, pressable_row); at >= 0 do return x, at
-		return list[0] + EDGE, first
-	case 2:
-		return list[0] + EDGE, first
+	usual := abs(y - to)
+	at := attempt % 3
+	if at == 1 {
+		// Nearly as long as the usual drag: the ones after it begin there too.
+		if h := drag_height(nodes, list, x, y, to, OTHER, usual * 2 / 3, pressable_row); h >= 0 do return x, h
 	}
-	return x, first
+	from := x if at == 0 else list[0] + EDGE
+	h := drag_height(nodes, list, from, y, to, 0, min(usual, 100), control)
+	return from, h if h >= 0 else y
 }
 
-// The same on the screen as it was last read. placed: false when there is no list on it (yet).
+// The same on the screen as it was last read: in the list under the screen's center, and after three
+// drags that moved nothing in the one around it: a small list inside a page can be at its end.
+// placed: false when there is no list on it (yet).
 iphone_place_drag :: proc(r: ^Runner, dir: Swipe_Dir, to: i32, attempt: int) -> (x, y: i32, placed: bool) {
-	list: [4]i32
+	list: int
 	x = r.w / 2
 	y, placed, list = drag_start(r, x, r.h_px / 2, dir)
-	if placed && list[3] > list[1] do x, y = iphone_drag_begins(r.h.nodes[:], list, x, y, to, attempt)
+	if !placed || list < 0 do return
+	nodes := r.h.nodes[:]
+	around := iphone_list_around(nodes, list, attempt / 3)
+	n := nodes[around]
+	area := [4]i32{max(n.left, 0), max(n.top, 0), min(n.right, r.w), min(n.bottom, r.h_px)}
+	if around != list do y = area[1] + (area[3] - area[1]) * (7 if dir == .Up else 3) / 10
+	x, y = iphone_drag_begins(nodes, area, x, y, to, attempt)
 	return
+}
+
+// The list `out` lists out from this one, or the outermost; then from the first again.
+iphone_list_around :: proc(nodes: []H_Node, list, out: int) -> int {
+	lists: [8]int
+	n := 0
+	for k := list; k >= 0 && n < len(lists); k = nodes[k].parent do if scroll_container(nodes[k]) {
+		lists[n] = k
+		n += 1
+	}
+	return lists[out % n] if n > 0 else list
 }
 
 // ---- bringing in an element nearly as high as its list ----------------------------------------------

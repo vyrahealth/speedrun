@@ -2734,14 +2734,14 @@ scroll_until :: proc(r: ^Runner, c: ^Cmd, d: Scroll_Until) -> Err {
 // screen's center: from the center, the drag pulled the sheet's edge or the scrim behind it,
 // and nothing scrolled): the drag starts in the one nearest y, on Android a tenth of the way in
 // from its edge nearest y (as long a drag as one from the center).
-drag_start :: proc(r: ^Runner, x, y: i32, dir: Swipe_Dir) -> (start: i32, placed: bool, list: [4]i32) { // list (Fork): where it starts in, for a real iPhone
+drag_start :: proc(r: ^Runner, x, y: i32, dir: Swipe_Dir) -> (start: i32, placed: bool, list: int) { // list (Fork): the node it starts in, for a real iPhone
 	sv := -1
 	for k in r.h.order {
 		n := r.h.nodes[k]
 		if !scroll_container(n) || x < n.left || x >= n.right || y < n.top || y >= n.bottom do continue
 		if sv < 0 || n.depth > r.h.nodes[sv].depth do sv = k
 	}
-	if sv >= 0 && r.dev.platform != .IOS do return y, true, {}
+	if sv >= 0 && r.dev.platform != .IOS do return y, true, sv
 	near := sv < 0
 	if near {
 		best: i32 = -1
@@ -2753,16 +2753,16 @@ drag_start :: proc(r: ^Runner, x, y: i32, dir: Swipe_Dir) -> (start: i32, placed
 			off := top - y if top > y else y - bottom
 			if sv < 0 || off < best do sv, best = k, off
 		}
-		if sv < 0 do return y, r.dev.platform != .IOS, {}
+		if sv < 0 do return y, r.dev.platform != .IOS, -1
 	}
 	top, bottom := max(r.h.nodes[sv].top, 0), min(r.h.nodes[sv].bottom, r.h_px)
 	if r.dev.platform != .IOS {
 		margin := (bottom - top) / 10
-		return clamp(y, top + margin, bottom - margin), true, {}
+		return clamp(y, top + margin, bottom - margin), true, sv
 	}
 	start = top + (bottom - top) * 7 / 10 if dir == .Up else top + (bottom - top) * 3 / 10
 	if !near && ((dir == .Up && start <= y) || (dir == .Down && start >= y)) do start = y
-	return start, true, {max(r.h.nodes[sv].left, 0), top, min(r.h.nodes[sv].right, r.w), bottom}
+	return start, true, sv
 }
 
 // What tells a drag's effect: on iOS the drag's scroll view (scroll_signature); on Android

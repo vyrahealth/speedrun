@@ -199,8 +199,20 @@ func TestWithReason(t *testing.T) {
 	if err := withReason(bare, func() error { return no }); !refusal(err) || !errors.Is(err, bare) {
 		t.Fatalf("got %v", err)
 	}
-	if err := withReason(bare, func() error { return nil }); refusal(err) || err != bare {
-		t.Fatalf("started on its own, and got %v", err)
+	now := withReason(bare, func() error { return nil })
+	if refusal(now) || !errors.Is(now, errStartsNow) {
+		t.Fatalf("started on its own, and got %v", now)
+	}
+	for _, c := range []struct {
+		says  []error
+		calls int
+		ok    bool
+	}{{[]error{now, nil}, 2, true}, {[]error{now, now, now, now}, 4, false}} {
+		calls := 0
+		err := untilVerified(context.Background(), time.Minute, 0, func() error { calls++; return c.says[calls-1] })
+		if calls != c.calls || (err == nil) != c.ok {
+			t.Errorf("%d starts and %v, want %d", calls, err, c.calls)
+		}
 	}
 	other := errors.New("the tunnel is gone")
 	if err := withReason(other, func() error { t.Fatal("asked"); return nil }); err != other {

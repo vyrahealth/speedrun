@@ -60,8 +60,8 @@ or macOS (`docs/iphone.md`). On a simulator and on Android nothing of it runs.
   command line.
 - `agent/ios/SpeedrunAgentUITests/Iphone.swift`: added. After typing, the settle waits until the
   phone's keyboard, which iOS hides for keys from outside, is back; whether an element holds still;
-  links; frames of views another process draws. After a swipe the settle asks XCTest whether the
-  app is at rest only once the screen holds still: for a flung wheel that answer took 16 to 20 s. Small changes in `Agent`, `Input`, `Ops`, `Screen`
+  links; frames of views another process draws. After a swipe the settle does not ask XCTest whether
+  the app is at rest, it watches the screen: for a flung wheel that answer took 16 to 20 s. Small changes in `Agent`, `Input`, `Ops`, `Screen`
   and `Settle.swift` use them.
 - `dev/regressions/iphone.py`: added. Plays a phone whose iOS cannot verify the app, and its alerts.
 - `agent/ios/build-iphone.sh`, `agent/ios/source-id.sh`: added. Builds the agent for a phone, signed for

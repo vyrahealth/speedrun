@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -221,8 +222,11 @@ func withReason(err error, try func() error) error {
 	if why := try(); why != nil {
 		return fmt.Errorf("%w: %w", err, why)
 	}
-	return err
+	return fmt.Errorf("%w: %w", err, errStartsNow)
 }
+
+// errStartsNow: iOS started on the second asking what it had just refused.
+var errStartsNow = errors.New("iOS starts the helper's app on its own")
 
 // tryStart starts an app on a connection of its own and ends it at once: nil when iOS starts it.
 func (p *phone) tryStart(bundle string) error {
@@ -257,8 +261,13 @@ func refusal(err error) bool {
 }
 
 func untilVerified(ctx context.Context, wait, pause time.Duration, start func() error) error {
+	again := 3 // starts for errStartsNow: a helper that fails for another reason is not started for ever
 	for end := time.Now().Add(wait); ; {
 		err := start()
+		if errors.Is(err, errStartsNow) && again > 0 {
+			again--
+			continue
+		}
 		if !refusal(err) || time.Now().After(end) {
 			return err
 		}

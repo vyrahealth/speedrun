@@ -30,6 +30,8 @@ final class Settle {
     private static let quiescenceCapS = 2.0
     /// Fork: how far apart the two looks are that tell rolling content from content at rest.
     private static let rollS = 0.1
+    /// Fork: the last swipe's content had not come to rest when its settle ended.
+    private var rollsOn = false
 
     init(screen: Screen, input: Input) {
         self.screen = screen
@@ -67,27 +69,21 @@ final class Settle {
 
         // Fork: a real iPhone: content that rolls on after a swipe (a flung wheel) keeps the app's event
         // loop busy, and XCTest's wait for that ends only once it has stopped, 16 to 20 s later,
-        // whatever limit it is given. So the screen is watched first, and XCTest asked once it holds still.
-        var rolling = RealPhone.on && input.lastWasSwipe
-        if rolling {
-            var last = try screen.signature()
-            while rolling && DispatchTime.now().uptimeNanoseconds < deadline {
-                Thread.sleep(forTimeInterval: Self.rollS)
-                let sig = try screen.signature()
-                signatures += 1
-                if sig == last { rolling = false }
-                last = sig
-            }
-            doneAt = DispatchTime.now().uptimeNanoseconds
-        }
+        // whatever limit it is given. So after a swipe the screen alone tells, and after the actions
+        // that follow too, for as long as it has not been seen at rest.
+        let watchOnly = RealPhone.on && (input.lastWasSwipe || rollsOn)
 
-        while !rolling {
+        while true {
             let q = DispatchTime.now().uptimeNanoseconds
-            let cap = min(Self.quiescenceCapS, max(Double(deadline &- min(q, deadline)) / 1e9, 0.1))
-            try Private.waitForQuiescence(screen.foregroundApp(), animations: animations, timeout: cap)
-            waits += 1
-            longest = max(longest, micros(since: q))
-            if Double(micros(since: q)) >= cap * 0.95e6 { animations = false }
+            if watchOnly {
+                Thread.sleep(forTimeInterval: Self.rollS)
+            } else {
+                let cap = min(Self.quiescenceCapS, max(Double(deadline &- min(q, deadline)) / 1e9, 0.1))
+                try Private.waitForQuiescence(screen.foregroundApp(), animations: animations, timeout: cap)
+                waits += 1
+                longest = max(longest, micros(since: q))
+                if Double(micros(since: q)) >= cap * 0.95e6 { animations = false }
+            }
             js.sample(now: DispatchTime.now().uptimeNanoseconds)
             let sig = try screen.signature()
             signatures += 1
@@ -115,6 +111,7 @@ final class Settle {
             if DispatchTime.now().uptimeNanoseconds >= deadline { break }
         }
 
+        rollsOn = watchOnly && status == 2
         screen.settledSignature = screen.lastSignature
         out.u8(status)
         out.u32(doneAt > start ? UInt32(clamping: (doneAt - start) / 1000) : 0)

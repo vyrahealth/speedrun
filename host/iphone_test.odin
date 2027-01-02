@@ -166,8 +166,24 @@ iphone_list_drag :: proc(t: ^testing.T) {
 	begins(t, {list}, 590, 90, 3, {200, 590})
 	begins(t, {list, box("Button", "All", 20, 100, 380, 800)}, 590, 90, 1, {10, 590})
 	begins(t, {box("ScrollView", "", 16, 100, 384, 800), box("Button", "All", 16, 100, 384, 800)}, 590, 90, 1, {26, 590})
+	// Gaps that would leave a fifth of the way: a full drag at the edge instead.
+	begins(t, {list, box("Button", "A", 20, 300, 380, 800)}, 590, 90, 1, {10, 590})
+	// A switch at the left edge is not begun on either.
+	begins(t, {list, box("Switch", "", 0, 570, 60, 610)}, 590, 90, 2, {10, 558})
 	// A date picker fills a short sheet's list: below it a drag down would have no way left to go.
 	begins(t, {box("ScrollView", "", 0, 600, 400, 844), box("ElementType51", "", 0, 600, 400, 790)}, 673, 760, 0, {200, 673})
+}
+
+// A list inside a page that moves nothing: the page's own is tried after it.
+@(test)
+iphone_list_in_a_page :: proc(t: ^testing.T) {
+	nodes := make([]H_Node, 4)
+	defer delete(nodes)
+	nodes[0].parent, nodes[0].class = -1, "Application"
+	nodes[1].parent, nodes[1].class = 0, "ScrollView"
+	nodes[2].parent, nodes[2].class = 1, "Other"
+	nodes[3].parent, nodes[3].class = 2, "ScrollView"
+	for want, out in ([3]int{3, 1, 3}) do testing.expect_value(t, iphone_list_around(nodes, 3, out), want)
 }
 
 // A group of rows nearly as high as its list is brought in whole; one that is higher is not tried.
