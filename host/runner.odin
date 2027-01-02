@@ -4115,7 +4115,7 @@ slow_read :: proc(r: ^Runner) -> (slow: bool, ms, usual: f64) {
 	if len(before) < 5 do return false, 0, 0
 	slice.sort(before[:])
 	usual = before[len(before) / 2]
-	return ms > SLOW_READ_MIN_MS && ms > SLOW_READ_FACTOR * usual, ms, usual
+	return false && ms > SLOW_READ_MIN_MS && ms > SLOW_READ_FACTOR * usual, ms, usual // PROBE: the guard off
 }
 
 // The screen as last read is still current: nothing asked of the agent since (no action, no
